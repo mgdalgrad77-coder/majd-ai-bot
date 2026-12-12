@@ -6,7 +6,7 @@ import random
 import re
 import threading
 import time
-import urllib.error
+import traceback
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -16,8 +16,6 @@ import discord
 from discord import app_commands
 
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
-FREE_AI_API_KEY = os.getenv("FREE_AI_API_KEY", "").strip()
-CUSTOM_FREE_MODEL = os.getenv("FREE_AI_MODEL", "").strip()
 
 PRAYER_CHANNEL_ID = os.getenv("PRAYER_CHANNEL_ID", "").strip()
 PRAYER_CITY = os.getenv("PRAYER_CITY", "Az Zibarah").strip()
@@ -278,50 +276,12 @@ def call_pollinations_get_sync(user_prompt: str, author_name: str) -> str:
     return sanitize_saudi_reply(raw_body)
 
 
-def call_openrouter_fallback_sync(user_prompt: str, author_name: str) -> str:
-    if not FREE_AI_API_KEY:
-        return ""
-    model = CUSTOM_FREE_MODEL or "openrouter/free"
-    payload = {
-        "model": model,
-        "temperature": 0.8,
-        "max_tokens": 900,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": f"العضو ({author_name}) يقول: {user_prompt}\n(تكلّم بإسهاب ومرح وعفوية باللهجة السعودية وكثّر الكلام والذبات والسوالف)",
-            },
-        ],
-    }
-    req = urllib.request.Request(
-        "https://openrouter.ai/api/v1/chat/completions",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {FREE_AI_API_KEY}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://majd-ai-bot-2.onrender.com",
-            "X-Title": "Turmbah Bot",
-            "User-Agent": "TurmbahBot/1.0",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=7) as resp:
-        data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-    choices = data.get("choices") or []
-    if choices and isinstance(choices[0], dict):
-        msg = choices[0].get("message") or {}
-        if isinstance(msg.get("content"), str):
-            return sanitize_saudi_reply(msg["content"])
-    return ""
-
-
 def generate_ai_reply_sync(user_prompt: str, author_name: str) -> str:
     math_ans = try_safe_math_reply(user_prompt)
     if math_ans:
         return math_ans
 
-    for fn in (call_pollinations_post_sync, call_pollinations_get_sync, call_openrouter_fallback_sync):
+    for fn in (call_pollinations_post_sync, call_pollinations_get_sync):
         try:
             reply = fn(user_prompt, author_name)
             if reply and "pollinations" not in reply.lower() and "404" not in reply:
@@ -1109,7 +1069,13 @@ async def on_message(message: discord.Message):
 
 
 if __name__ == "__main__":
-    if not DISCORD_TOKEN:
-        raise RuntimeError("DISCORD_TOKEN is missing in Render environment variables.")
-    threading.Thread(target=run_health_server, daemon=True).start()
-    client.run(DISCORD_TOKEN)
+    try:
+        if not DISCORD_TOKEN:
+            raise RuntimeError("DISCORD_TOKEN is missing in Render environment variables.")
+        threading.Thread(target=run_health_server, daemon=True).start()
+        client.run(DISCORD_TOKEN)
+    except Exception:
+        print("FATAL BOT CRASH:")
+        traceback.print_exc()
+        time.sleep(5)
+        raise SystemExit(1)
