@@ -13,13 +13,9 @@ from discord import app_commands
 
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
 FREE_AI_API_KEY = os.getenv("FREE_AI_API_KEY", "").strip()
+CUSTOM_FREE_MODEL = os.getenv("FREE_AI_MODEL", "").strip()
 
-FREE_AI_MODELS = [
-    "openrouter/free",
-    "meta-llama/llama-3.2-3b-instruct:free",
-    "mistralai/mistral-small-3.1-24b-instruct:free",
-    "google/gemma-3-27b-it:free",
-]
+FREE_AI_MODELS = [m for m in [CUSTOM_FREE_MODEL, "openrouter/free"] if m]
 
 TRIGGER_WORDS = ("طرمبه", "طرمبة")
 
@@ -111,7 +107,7 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
             body = exc.read().decode("utf-8", errors="ignore")
         except Exception:
             pass
-        return None, f"{model_name}: HTTP {exc.code} ({body[:120]})"
+        return None, f"{model_name}: HTTP {exc.code} ({body[:140]})"
     except Exception as exc:
         return None, f"{model_name}: {exc}"
 
