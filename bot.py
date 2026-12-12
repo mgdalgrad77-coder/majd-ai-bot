@@ -302,7 +302,7 @@ async def setup_guild_environment(
                 continue
 
         for ch_name in section["text_channels"]:
-            overwrites = None
+            overwrites: Dict[Any, discord.PermissionOverwrite] = {}
             if ch_name in READ_ONLY_CHANNELS:
                 overwrites = {
                     guild.default_role: discord.PermissionOverwrite(
@@ -338,7 +338,7 @@ async def setup_guild_environment(
                             pass
                 except Exception as exc:
                     report_lines.append(f"❌ فشل إنشاء روم #{ch_name}: {exc}")
-            elif overwrites is not None:
+            elif overwrites:
                 try:
                     await ch.edit(overwrites=overwrites, reason="تحديث صلاحيات الروم المغلق بواسطة طرمبة")
                 except Exception:
