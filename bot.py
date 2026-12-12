@@ -407,25 +407,30 @@ def generate_ai_reply_sync(prompt_payload: str) -> tuple[str | None, str | None]
         return None, "مفتاح GEMINI_API_KEY غير مضاف أو فارغ."
 
     gen_config = types.GenerateContentConfig(
-        temperature=0.85,
-        max_output_tokens=1000,
+        temperature=0.8,
+        max_output_tokens=280,
     )
 
     last_error = "تعذر الحصول على رد من الموديل."
     for model_name in PRIMARY_AI_MODELS:
-        try:
-            response = ai_client.models.generate_content(
-                model=model_name,
-                contents=prompt_payload,
-                config=gen_config,
-            )
-            text = (getattr(response, "text", None) or "").strip()
-            if text:
-                return text, None
-            last_error = f"رد فارغ من {model_name}"
-        except Exception as exc:
-            last_error = f"{model_name}: {exc}"
-            print(f"[AI_MODEL_ERROR_FULL] {last_error}", flush=True)
+        for attempt in range(2):
+            try:
+                response = ai_client.models.generate_content(
+                    model=model_name,
+                    contents=prompt_payload,
+                    config=gen_config,
+                )
+                text = (getattr(response, "text", None) or "").strip()
+                if text:
+                    return text, None
+                last_error = f"رد فارغ من {model_name}"
+            except Exception as exc:
+                last_error = f"{model_name}: {exc}"
+                err_low = last_error.lower()
+                if attempt == 0 and ("503" in err_low or "429" in err_low or "unavailable" in err_low):
+                    time.sleep(0.4)
+                    continue
+                break
 
     return None, last_error
 
@@ -440,6 +445,8 @@ def format_friendly_ai_error(raw_error: str) -> str:
             "⚠️ وصلنا للحد المسموح من طلبات Gemini حالياً (`429 / Quota`).\n"
             f"**السبب الدقيق:** `{detail}`"
         )
+    if "503" in lowered or "unavailable" in lowered:
+        return "⚠️ الموديل مضغوط مؤقتاً من Google (`503 UNAVAILABLE`)، جرّب ترسل مرة ثانية بعد شوي."
     return f"⚠️ تعذر الاتصال بالذكاء الاصطناعي حالياً: `{raw_error[:200]}`"
 
 
@@ -478,22 +485,6 @@ def acquire_os_message_lock_sync(message_id: int) -> bool:
         return False
     except Exception:
         return True
-
-
-async def already_replied_in_discord(message: discord.Message) -> bool:
-    if not bot.user:
-        return False
-    try:
-        async for recent_msg in message.channel.history(limit=6, after=message):
-            if (
-                recent_msg.author.id == bot.user.id
-                and recent_msg.reference
-                and recent_msg.reference.message_id == message.id
-            ):
-                return True
-    except Exception:
-        pass
-    return False
 
 # ==========================================
 # 8. أحداث البوت (تشغيل + ردود الذكاء الاصطناعي)
@@ -540,26 +531,19 @@ async def on_message(message: discord.Message):
             if not os_claimed:
                 return
 
-            if await already_replied_in_discord(message):
-                return
-
             clean_prompt = message.content
             if bot.user:
                 clean_prompt = clean_prompt.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "")
             clean_prompt = clean_prompt.strip()
             if not clean_prompt:
-                clean_prompt = "هلا طرمبة، عطنا سالفة أو رد وافي للشلة!"
+                clean_prompt = "هلا طرمبة!"
 
             system_instruction = (
                 "أنت 'طرمبة'، بوت شلة أصدقاء في ديسكورد. "
-                "سولف بلهجة سعودية عفوية ومرح، وخذ راحتك بالكلام والتفصيل والشرح والسوالف الحلوة "
-                "بدون اختصار مخل، واجمع ردك كامل في رسالة واحدة مرتبة."
+                "رد بلهجة سعودية خفيفة ومرح وسريع بدون تطويل."
             )
             payload = f"{system_instruction}\n\n{message.author.display_name}: {clean_prompt}"
             reply_text, err_reason = await asyncio.to_thread(generate_ai_reply_sync, payload)
-
-            if await already_replied_in_discord(message):
-                return
 
             if reply_text:
                 await message.reply(fit_single_discord_message(reply_text))
