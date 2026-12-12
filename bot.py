@@ -226,7 +226,7 @@ async def dhikr_watcher_loop(bot_instance: commands.Bot):
         await asyncio.sleep(30)
 
 # ==========================================
-# 6. دوال مساعدة للرتب وإعداد السيرفر (بدون حذف رومات)
+# 6. دوال مساعدة للرتب وإعداد السيرفر (حذف الرومات القديمة ثم البناء)
 # ==========================================
 async def assign_matching_member_roles(guild: discord.Guild, role: discord.Role, match_names: List[str]) -> List[str]:
     assigned: List[str] = []
@@ -254,6 +254,15 @@ async def setup_guild_environment(
     leader_member: discord.Member | None = None,
 ) -> str:
     report_lines = []
+
+    deleted_count = 0
+    for channel in list(guild.channels):
+        try:
+            await channel.delete(reason="إعادة بناء رومات السيرفر بواسطة طرمبة")
+            deleted_count += 1
+        except Exception:
+            pass
+    report_lines.append(f"🧹 تم حذف الرومات والقوائم القديمة ({deleted_count}).")
 
     existing_roles = {r.name: r for r in guild.roles}
     for r_data in reversed(ROLES_BLUEPRINT):
@@ -338,11 +347,6 @@ async def setup_guild_environment(
                             pass
                 except Exception as exc:
                     report_lines.append(f"❌ فشل إنشاء روم #{ch_name}: {exc}")
-            elif overwrites:
-                try:
-                    await ch.edit(overwrites=overwrites, reason="تحديث صلاحيات الروم المغلق بواسطة طرمبة")
-                except Exception:
-                    pass
 
         for vc_name in section["voice_channels"]:
             vc = discord.utils.get(category.voice_channels, name=vc_name)
@@ -357,7 +361,7 @@ async def setup_guild_environment(
                 except Exception as exc:
                     report_lines.append(f"❌ فشل إنشاء روم صوتي {vc_name}: {exc}")
 
-    report_lines.append("✅ اكتمل بناء الهيكل الجديد دون مسح أي رومات!")
+    report_lines.append("✅ اكتمل حذف القديم وبناء الهيكل الجديد بالكامل!")
     return "\n".join(report_lines)
 
 # ==========================================
@@ -414,7 +418,7 @@ async def on_message(message: discord.Message):
 # ==========================================
 # 8. أوامر السلاش العربية (/إعداد، /مافيا، /كراسي)
 # ==========================================
-@bot.tree.command(name="إعداد", description="بناء رومات السيرفر ورتب الشلة مباشرة (بدون حذف أي رومات)")
+@bot.tree.command(name="إعداد", description="حذف الرومات القديمة وإعادة بناء السيرفر ورتب الشلة بالكامل")
 @app_commands.checks.has_permissions(administrator=True)
 async def setup_command(interaction: discord.Interaction):
     member_invoker = interaction.user if isinstance(interaction.user, discord.Member) else None
