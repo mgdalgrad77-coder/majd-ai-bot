@@ -287,6 +287,7 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
             else:
                 last_info = "رد فارغ مؤقتاً"
 
+            print(f"OpenRouter empty/unusable response ({model_name}, attempt {attempt + 1}): {raw_body[:220]}")
             if attempt + 1 < max_attempts:
                 time.sleep(0.4)
                 continue
@@ -297,8 +298,10 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
                 body = exc.read().decode("utf-8", errors="ignore")
             except Exception:
                 pass
+            print(f"OpenRouter HTTP error ({model_name}): {exc.code} {body[:220]}")
             return None, f"{model_name}: HTTP {exc.code} ({body[:100]})"
         except Exception as exc:
+            print(f"OpenRouter exception ({model_name}): {exc}")
             return None, f"{model_name}: {exc}"
 
     return None, f"{model_name}: {last_info}"
@@ -316,12 +319,16 @@ def generate_ai_reply_sync(user_prompt: str, author_name: str) -> tuple[str | No
     if not FREE_AI_API_KEY:
         return None, "⚠️ تأكد من إضافة مفتاح FREE_AI_API_KEY بشكل صحيح في Render."
 
+    errors: list[str] = []
     for model_name in FREE_AI_MODELS:
-        content, _ = call_openrouter_model(model_name, user_prompt, author_name)
+        content, err = call_openrouter_model(model_name, user_prompt, author_name)
         if content:
             return content, None
+        if err:
+            errors.append(err)
 
-    return pick_non_repeating_fallback(), None
+    diag = f"🧪 تشخيص: {errors[-1]}" if errors else "🧪 تشخيص: تعذر الوصول لـ OpenRouter"
+    return f"{pick_non_repeating_fallback()}\n{diag}", None
 
 
 def fetch_prayer_timings_sync(now_local: datetime) -> dict[str, str] | None:
