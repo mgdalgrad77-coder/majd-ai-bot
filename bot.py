@@ -71,7 +71,7 @@ ADHKAR_LIST = (
 
 SYSTEM_PROMPT = (
     "أنت 'طرمبة'، بوت شلة سعودي خفيف دم وفاهم في ديسكورد. "
-    "تكلم بلهجة سعودية طبيعية ومريحة للشلة (مثل: هلا، وش فيك، يا رجال، يلعن بليسك، عوافي، زين، طقطقة، ننتظر، وش رايك، حن). "
+    "تكلم بلهجة سعودية طبيعية وعفوية ومريحة للشلة (مثل: هلا، وش فيك، يا رجال، يلعن بليسك، عوافي، زين، طقطقة، ننتظر، وش رايك، حن). "
     "تجاوب بذكاء وسلاسة كمساعد فاهم في كل شيء (ألعاب، روبلوكس ومابات مثل عرب سبن، أسئلة، سوالف، نصائح)، وتنكّت نكت عفوية ومضحكة وقصيرة على الطاير. "
     "إذا أحد تحرش أو استهبل، رد عليه بقصف خفيف ومرح يضحك بدون ألفاظ بذيئة أو إساءات خطيرة. "
     "اكتب الرد النهائي باللهجة السعودية فقط في سطر أو سطرين واضحين ومقفّلين؛ ولا تكتب أي مسودات أو تفكير أو إنجليزي أبداً."
@@ -121,13 +121,14 @@ def is_duplicate_message(message_id: int) -> bool:
         return False
 
 
-def is_junk_line(line: str) -> bool:
+def is_strict_thinking_line(line: str) -> bool:
     s = line.strip()
     if not s:
         return True
 
     lower = s.lower()
-    junk_markers = (
+    thinking_markers = (
+        "here's a thinking process",
         "thinking process",
         "let me draft",
         "let's refine",
@@ -144,21 +145,15 @@ def is_junk_line(line: str) -> bool:
         "check:",
         "ok,",
         "\"ok\"",
-        "\"هلا\"",
-        "\"عوافي\"",
-        "\"يلعن بليسك\"",
         "العضو (",
         "يقول:",
     )
-    if any(m in lower or m in s for m in junk_markers):
+    if any(m in lower or m in s for m in thinking_markers):
         return True
 
     ascii_letters = sum(1 for ch in s if "a" <= ch.lower() <= "z")
     arabic_letters = sum(1 for ch in s if "\u0600" <= ch <= "\u06FF")
-    if ascii_letters > 12 or (ascii_letters > 0 and ascii_letters >= arabic_letters):
-        return True
-
-    if s.startswith('"') and s.endswith('"') and len(s) > 110:
+    if ascii_letters > 24 and ascii_letters > arabic_letters * 2:
         return True
 
     return False
@@ -174,42 +169,42 @@ def sanitize_saudi_reply(text: str) -> str:
 
     for line in lines:
         cleaned_line = re.sub(r"^[\-\*•\d\.\)\s]+", "", line.strip()).strip()
-        if is_junk_line(cleaned_line):
+        if not cleaned_line or is_strict_thinking_line(cleaned_line):
             continue
         cleaned_line = re.sub(r'^["“”]+|["“”]+$', "", cleaned_line).strip()
         if cleaned_line and cleaned_line not in good_lines:
             good_lines.append(cleaned_line)
 
-    if not good_lines:
-        return ""
+    if good_lines:
+        final_reply = " ".join(good_lines[:3]).strip()
+        return re.sub(r"\s{2,}", " ", final_reply).strip()
 
-    final_reply = " ".join(good_lines[:2]).strip()
-    final_reply = re.sub(r"\s{2,}", " ", final_reply).strip()
-    return final_reply
+    # احتياط أخير: لو كان النص فيه عربي ولم ينجح بالأسطر أعلاه، نأخذ الجمل العربية الواضحة
+    arabic_sentences = re.findall(r"[\u0600-\u06FF0-9\s،؛؟!\.«»\-\(\)ﷺ]+", raw)
+    cleaned_arabic = " ".join(part.strip() for part in arabic_sentences if len(part.strip()) >= 2).strip()
+    return re.sub(r"\s{2,}", " ", cleaned_arabic).strip()
 
 
-def extract_content_only(data: dict) -> str:
-    choices = data.get("choices") or []
-    if not choices:
-        return ""
-    first = choices[0] or {}
-    msg = first.get("message") or {}
-
+def extract_text_from_response_msg(msg: dict) -> str:
     content = msg.get("content")
     if isinstance(content, str) and content.strip():
-        return sanitize_saudi_reply(content)
+        cleaned = sanitize_saudi_reply(content)
+        if cleaned:
+            return cleaned
 
     if isinstance(content, list):
         parts = []
         for item in content:
             if isinstance(item, dict):
-                txt = item.get("text") or ""
+                txt = item.get("text") or item.get("content") or ""
                 if isinstance(txt, str) and txt.strip():
                     parts.append(txt.strip())
             elif isinstance(item, str) and item.strip():
                 parts.append(item.strip())
         if parts:
-            return sanitize_saudi_reply("\n".join(parts))
+            cleaned = sanitize_saudi_reply("\n".join(parts))
+            if cleaned:
+                return cleaned
 
     return ""
 
@@ -218,15 +213,15 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
     url = "https://openrouter.ai/api/v1/chat/completions"
     payload = {
         "model": model_name,
-        "temperature": 0.7,
-        "max_tokens": 280,
+        "temperature": 0.75,
+        "max_tokens": 550,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": f"العضو ({author_name}) يقول: {user_prompt}"},
         ],
     }
 
-    last_info = "تعذر الحصول على رد عربي نظيف"
+    last_info = "رد فارغ"
     for attempt in range(2):
         req = urllib.request.Request(
             url,
@@ -245,16 +240,23 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
             with urllib.request.urlopen(req, timeout=25) as resp:
                 raw_body = resp.read().decode("utf-8", errors="ignore")
                 data = json.loads(raw_body)
-            reply = extract_content_only(data)
-            if reply:
-                return reply, None
+
+            choices = data.get("choices") or []
+            if choices and isinstance(choices[0], dict):
+                msg = choices[0].get("message") or {}
+                if isinstance(msg, dict):
+                    reply = extract_text_from_response_msg(msg)
+                    if reply:
+                        return reply, None
+
             err_obj = data.get("error")
             if isinstance(err_obj, dict) and err_obj.get("message"):
                 last_info = str(err_obj.get("message"))
             else:
-                last_info = "رد فارغ أو مسودة غير مكتملة"
+                last_info = "رد فارغ مؤقتاً"
+
             if attempt == 0:
-                time.sleep(0.6)
+                time.sleep(0.7)
                 continue
             return None, f"{model_name}: {last_info}"
         except urllib.error.HTTPError as exc:
