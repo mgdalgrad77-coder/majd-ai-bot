@@ -405,18 +405,18 @@ def generate_ai_reply_sync(prompt_payload: str) -> tuple[str | None, str | None]
     if not ai_client:
         return None, "مفتاح GEMINI_API_KEY غير مضاف أو فارغ."
 
-    fast_config = types.GenerateContentConfig(
+    gen_config = types.GenerateContentConfig(
         temperature=0.8,
         max_output_tokens=220,
     )
 
-    last_error = "تعذر الحصول على رد من أي موديل متاح."
+    last_error = "تعذر الحصول على رد من الموديل."
     for model_name in PRIMARY_AI_MODELS:
         try:
             response = ai_client.models.generate_content(
                 model=model_name,
                 contents=prompt_payload,
-                config=fast_config,
+                config=gen_config,
             )
             text = (getattr(response, "text", None) or "").strip()
             if text:
