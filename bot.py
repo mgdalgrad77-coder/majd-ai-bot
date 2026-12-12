@@ -1,5 +1,7 @@
 import os
 import json
+import time
+import fcntl
 import random
 import asyncio
 import threading
@@ -25,7 +27,11 @@ LEADER_USER_ID: int | None = int(LEADER_USER_ID_RAW) if LEADER_USER_ID_RAW.isdig
 
 ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
-_CACHED_AVAILABLE_MODELS: List[str] = []
+PRIMARY_AI_MODELS = [
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+]
+
 _PROCESSED_MESSAGE_IDS: set[int] = set()
 _IN_FLIGHT_MESSAGE_IDS: set[int] = set()
 _MESSAGE_GUARD_LOCK = asyncio.Lock()
@@ -393,54 +399,14 @@ async def setup_guild_environment(
     return "\n".join(report_lines)
 
 # ==========================================
-# 7. دالة توليد رد الذكاء الاصطناعي مع اكتشاف الموديلات المتاحة تلقائياً
+# 7. دالة توليد رد الذكاء الاصطناعي السريع وقفل التكرار
 # ==========================================
-def discover_available_models() -> List[str]:
-    global _CACHED_AVAILABLE_MODELS
-    if _CACHED_AVAILABLE_MODELS:
-        return _CACHED_AVAILABLE_MODELS
-
-    if not ai_client:
-        return []
-
-    found: List[str] = []
-    try:
-        for m in ai_client.models.list():
-            raw_name = (getattr(m, "name", "") or "").strip()
-            clean_name = raw_name.replace("models/", "")
-            supported = getattr(m, "supported_actions", None) or getattr(m, "supported_generation_methods", None) or []
-            supported_str = " ".join(str(x).lower() for x in supported)
-            if not supported_str or "generate" in supported_str:
-                if clean_name and "gemini" in clean_name.lower() and "embedding" not in clean_name.lower():
-                    found.append(clean_name)
-    except Exception as exc:
-        print(f"Models list error: {exc}")
-
-    def rank_model(name: str) -> tuple[int, str]:
-        lower = name.lower()
-        if "flash" in lower and "lite" not in lower:
-            return (0, name)
-        if "flash" in lower:
-            return (1, name)
-        return (2, name)
-
-    found = sorted(set(found), key=rank_model)
-    _CACHED_AVAILABLE_MODELS = found
-    print(f"ℹ️ الموديلات المتاحة للمفتاح: {found}")
-    return found
-
-
 def generate_ai_reply_sync(prompt_payload: str) -> tuple[str | None, str | None]:
-    global _CACHED_AVAILABLE_MODELS
     if not ai_client:
         return None, "مفتاح GEMINI_API_KEY غير مضاف أو فارغ."
 
-    candidate_models = discover_available_models()
-    if not candidate_models:
-        candidate_models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
-
     last_error = "تعذر الحصول على رد من أي موديل متاح."
-    for model_name in candidate_models:
+    for model_name in PRIMARY_AI_MODELS:
         try:
             response = ai_client.models.generate_content(
                 model=model_name,
@@ -453,8 +419,6 @@ def generate_ai_reply_sync(prompt_payload: str) -> tuple[str | None, str | None]
         except Exception as exc:
             last_error = f"{model_name}: {exc}"
             print(f"AI Model Error ({model_name}): {exc}")
-            if "404" in str(exc).lower() or "not_found" in str(exc).lower():
-                _CACHED_AVAILABLE_MODELS = [m for m in _CACHED_AVAILABLE_MODELS if m != model_name]
 
     return None, last_error
 
@@ -477,6 +441,32 @@ def fit_single_discord_message(text: str, limit: int = 1950) -> str:
     if last_break > limit // 2:
         truncated = truncated[:last_break]
     return truncated.rstrip() + "…"
+
+
+def acquire_os_message_lock_sync(message_id: int) -> bool:
+    lock_path = f"/tmp/turmbah_msg_{message_id}.lock"
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o666)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        pos = os.lseek(fd, 0, os.SEEK_END)
+        if pos > 0:
+            os.lseek(fd, 0, os.SEEK_SET)
+            content = os.read(fd, 32).decode("utf-8", errors="ignore").strip()
+            if content.startswith("done:"):
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+                return False
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.ftruncate(fd, 0)
+        os.write(fd, f"done:{int(time.time())}".encode("utf-8"))
+        os.fsync(fd)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+        return True
+    except BlockingIOError:
+        return False
+    except Exception:
+        return True
 
 # ==========================================
 # 8. أحداث البوت (تشغيل + ردود الذكاء الاصطناعي)
@@ -505,6 +495,10 @@ async def on_message(message: discord.Message):
             _IN_FLIGHT_MESSAGE_IDS.add(message.id)
 
         try:
+            os_claimed = await asyncio.to_thread(acquire_os_message_lock_sync, message.id)
+            if not os_claimed:
+                return
+
             clean_prompt = message.content
             if bot.user:
                 clean_prompt = clean_prompt.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "")
@@ -517,7 +511,7 @@ async def on_message(message: discord.Message):
                     "أنت 'طرمبة'، بوت الذكاء الاصطناعي الخاص بسيرفر ديسكورد لشلة أصدقاء "
                     "(قائد السيرفر، محمد، أحمد، عبد الرحمن، خالد، علي). "
                     "تكلم بلهجة سعودية طبيعية وخفيفة وبدون مبالغة، خلك مرح وتميل للمزح الخفيف وعصبيتك على مزح واستعباط بدون أي تجريح أو قسوة. "
-                    "جاوب أو عطهم فكرة مفيدة وممتعة في النهاية، وخل ردودك قصيرة وخفيفة وفي رسالة واحدة فقط بدون تكرار."
+                    "جاوب أو عطهم فكرة مفيدة وممتعة في النهاية، وخل ردودك قصيرة وخفيفة وفي رسالة واحدة فقط."
                 )
                 payload = f"{system_instruction}\n\nرسالة {message.author.display_name}: {clean_prompt}"
                 reply_text, err_reason = await asyncio.to_thread(generate_ai_reply_sync, payload)
