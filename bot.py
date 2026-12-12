@@ -590,9 +590,52 @@ async def chairs_command(interaction: discord.Interaction):
             )
 
 # ==========================================
-# 9. تشغيل البوت
+# تشغيل البوت 9. #
 # ==========================================
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+
+class HealthHandler(BaseHTTPRequestHandler):
+
+  def do_GET(self):
+    self.send_response(200)
+    self.end_headers()
+    self.wfile.write(b"OK")
+
+  def log_message(self, format, *args):
+    pass
+
+
+def start_keep_alive_server():
+  port = int(os.environ.get("PORT", 10000))
+  server = HTTPServer(("0.0.0.0", port), HealthHandler)
+  threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
 if __name__ == "__main__":
-    if not DISCORD_TOKEN:
-        raise ValueError("❌ لم يتم العثور على DISCORD_TOKEN في متغيرات البيئة!")
-    bot.run(DISCORD_TOKEN)
+  discord_token = os.environ.get("DISCORD_TOKEN") or globals().get(
+      "DISCORD_TOKEN"
+  )
+  gemini_api_key = os.environ.get("GEMINI_API_KEY") or globals().get(
+      "GEMINI_API_KEY"
+  )
+  leader_user_id = os.environ.get("LEADER_USER_ID") or globals().get(
+      "LEADER_USER_ID"
+  )
+
+  if not discord_token:
+    raise ValueError(
+        "❌ لم يتم العثور على DISCORD_TOKEN في متغيرات البيئة!"
+    )
+
+  if not gemini_api_key:
+    print("⚠️ تحذير: لم يتم العثور على GEMINI_API_KEY في متغيرات البيئة.")
+
+  if leader_user_id:
+    print("ℹ️ تم العثور على LEADER_USER_ID وسيتم اعتماده.")
+
+  start_keep_alive_server()
+  bot.run(discord_token)
+
