@@ -491,10 +491,9 @@ async def on_message(message: discord.Message):
         return
 
     is_mentioned = bot.user in message.mentions if bot.user else False
-    is_ai_channel = getattr(message.channel, "name", "") in {"شات-مشكل-فلافل", "🥙・شات-مشكل-فلافل"}
     has_trigger_word = any(word in message.content for word in ["طرمبة", "طرمبه"])
 
-    if is_mentioned or is_ai_channel or has_trigger_word:
+    if is_mentioned or has_trigger_word:
         async with _MESSAGE_GUARD_LOCK:
             if message.id in _PROCESSED_MESSAGE_IDS or message.id in _IN_FLIGHT_MESSAGE_IDS:
                 return
