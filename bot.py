@@ -25,6 +25,9 @@ PRAYER_COUNTRY = os.getenv("PRAYER_COUNTRY", "Saudi Arabia").strip()
 PRAYER_TIMEZONE = os.getenv("PRAYER_TIMEZONE", "Asia/Riyadh").strip()
 ADHKAR_INTERVAL_SECONDS = int(os.getenv("ADHKAR_INTERVAL_SECONDS", "7200"))
 
+RAMADAN_COUNTER_CHANNEL_ID = os.getenv("RAMADAN_COUNTER_CHANNEL_ID", "").strip()
+RAMADAN_START_DATE = os.getenv("RAMADAN_START_DATE", "2027-02-07").strip()
+
 FREE_AI_MODELS = [m for m in [CUSTOM_FREE_MODEL, "openrouter/free"] if m]
 
 TRIGGER_WORDS = ("طرمبه", "طرمبة")
@@ -75,6 +78,7 @@ SYSTEM_PROMPT = (
 PROCESSED_IDS: dict[int, float] = {}
 ANNOUNCED_PRAYERS: set[str] = set()
 ANNOUNCED_FRIDAY_TASKS: set[str] = set()
+LAST_RAMADAN_CHANNEL_NAME: str = ""
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -308,7 +312,6 @@ def fetch_prayer_timings_sync(now_local: datetime) -> dict[str, str] | None:
 
 
 def fetch_surah_kahf_chunks_sync() -> list[str]:
-    # سورة الكهف رقم 18 في المصحف الشريف، نجلب نصها العثماني/الإملائي ونقسمه لأجزاء مناسبة لديسكورد
     url = "https://api.alquran.cloud/v1/surah/18/quran-uthmani"
     req = urllib.request.Request(url, headers={"User-Agent": "TurmbahBot/1.0"})
     try:
@@ -342,6 +345,22 @@ def fetch_surah_kahf_chunks_sync() -> list[str]:
         return []
 
 
+def compute_ramadan_counter_label(now_local: datetime) -> str:
+    try:
+        target_date = datetime.strptime(RAMADAN_START_DATE, "%Y-%m-%d").date()
+    except ValueError:
+        target_date = datetime(2027, 2, 7).date()
+
+    today_date = now_local.date()
+    diff_days = (target_date - today_date).days
+
+    if diff_days > 0:
+        return f"🌙 باقي على رمضان: {diff_days} يوم"
+    if diff_days == 0:
+        return "🌙 رمضان اليوم مبارك"
+    return "🌙 رمضان كريم"
+
+
 intents = discord.Intents.default()
 intents.message_content = True
 intents.guilds = True
@@ -373,6 +392,62 @@ def get_target_prayer_channels() -> list[discord.TextChannel]:
                 channels.append(ch)
                 break
     return channels
+
+
+async def get_or_create_ramadan_counter_channels() -> list[discord.VoiceChannel]:
+    if RAMADAN_COUNTER_CHANNEL_ID.isdigit():
+        ch = client.get_channel(int(RAMADAN_COUNTER_CHANNEL_ID))
+        if isinstance(ch, discord.VoiceChannel):
+            return [ch]
+
+    found: list[discord.VoiceChannel] = []
+    for guild in client.guilds:
+        existing = discord.utils.find(
+            lambda vc: "باقي على رمضان" in vc.name or "رمضان" in vc.name,
+            guild.voice_channels,
+        )
+        if isinstance(existing, discord.VoiceChannel):
+            found.append(existing)
+            continue
+
+        me = guild.me
+        if me and me.guild_permissions.manage_channels:
+            try:
+                created = await guild.create_voice_channel(
+                    name="🌙 باقي على رمضان",
+                    reason="إنشاء روم عداد رمضان تلقائياً",
+                )
+                found.append(created)
+            except Exception as exc:
+                print(f"Failed to create Ramadan counter channel in {guild.name}: {exc}")
+    return found
+
+
+async def ramadan_counter_loop():
+    global LAST_RAMADAN_CHANNEL_NAME
+    await client.wait_until_ready()
+    tz = ZoneInfo(PRAYER_TIMEZONE)
+
+    while not client.is_closed():
+        try:
+            now_local = datetime.now(tz)
+            desired_name = compute_ramadan_counter_label(now_local)
+            if desired_name != LAST_RAMADAN_CHANNEL_NAME:
+                channels = await get_or_create_ramadan_counter_channels()
+                updated_any = False
+                for vc in channels:
+                    try:
+                        if vc.name != desired_name:
+                            await vc.edit(name=desired_name, reason="تحديث عداد رمضان")
+                        updated_any = True
+                    except Exception as exc:
+                        print(f"Failed to rename Ramadan channel {vc.name}: {exc}")
+                if updated_any:
+                    LAST_RAMADAN_CHANNEL_NAME = desired_name
+        except Exception as exc:
+            print(f"Ramadan counter loop error: {exc}")
+
+        await asyncio.sleep(600)
 
 
 async def send_to_targets(messages_list: list[str], delay_between: float = 0.0):
@@ -413,7 +488,6 @@ async def prayer_notifier_loop():
                     cached_timings = fetched
                     cached_date = today_key
 
-            # تنبيه الأذان + أذكار بعد كل صلاة + أذكار الفجر عند الفجر
             for prayer_key, prayer_ar in PRAYER_NAMES_AR.items():
                 prayer_time = cached_timings.get(prayer_key)
                 event_id = f"{today_key}:{prayer_key}"
@@ -432,8 +506,7 @@ async def prayer_notifier_loop():
 
                     await send_to_targets(batch, delay_between=1.0)
 
-            # مهام يوم الجمعة (أذكار الجمعة + سورة الكهف كاملة)
-            if now_local.weekday() == 4:  # الجمعة
+            if now_local.weekday() == 4:
                 friday_adhkar_id = f"{today_key}:friday_adhkar"
                 if friday_adhkar_id not in ANNOUNCED_FRIDAY_TASKS:
                     ANNOUNCED_FRIDAY_TASKS.add(friday_adhkar_id)
@@ -832,6 +905,9 @@ async def on_ready():
     if not getattr(client, "_adhkar_task_started", False):
         client._adhkar_task_started = True
         client.loop.create_task(adhkar_loop())
+    if not getattr(client, "_ramadan_task_started", False):
+        client._ramadan_task_started = True
+        client.loop.create_task(ramadan_counter_loop())
     try:
         await tree.sync()
     except Exception as exc:
