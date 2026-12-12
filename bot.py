@@ -15,6 +15,7 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 from google import genai
+from google.genai import types
 
 # ==========================================
 # 1. إعدادات المفاتيح والبيئة (Environment Variables)
@@ -28,8 +29,8 @@ LEADER_USER_ID: int | None = int(LEADER_USER_ID_RAW) if LEADER_USER_ID_RAW.isdig
 ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 PRIMARY_AI_MODELS = [
-    "gemini-3.8-flash",
     "gemini-2.5-flash",
+    "gemini-3.8-flash",
 ]
 
 _PROCESSED_MESSAGE_IDS: set[int] = set()
@@ -405,12 +406,18 @@ def generate_ai_reply_sync(prompt_payload: str) -> tuple[str | None, str | None]
     if not ai_client:
         return None, "مفتاح GEMINI_API_KEY غير مضاف أو فارغ."
 
+    fast_config = types.GenerateContentConfig(
+        temperature=0.8,
+        max_output_tokens=220,
+    )
+
     last_error = "تعذر الحصول على رد من أي موديل متاح."
     for model_name in PRIMARY_AI_MODELS:
         try:
             response = ai_client.models.generate_content(
                 model=model_name,
                 contents=prompt_payload,
+                config=fast_config,
             )
             text = (getattr(response, "text", None) or "").strip()
             if text:
@@ -506,20 +513,17 @@ async def on_message(message: discord.Message):
             if not clean_prompt:
                 clean_prompt = "هلا طرمبة، عطنا تحية للشلة!"
 
-            async with message.channel.typing():
-                system_instruction = (
-                    "أنت 'طرمبة'، بوت الذكاء الاصطناعي الخاص بسيرفر ديسكورد لشلة أصدقاء "
-                    "(قائد السيرفر، محمد، أحمد، عبد الرحمن، خالد، علي). "
-                    "تكلم بلهجة سعودية طبيعية وخفيفة وبدون مبالغة، خلك مرح وتميل للمزح الخفيف وعصبيتك على مزح واستعباط بدون أي تجريح أو قسوة. "
-                    "جاوب أو عطهم فكرة مفيدة وممتعة في النهاية، وخل ردودك قصيرة وخفيفة وفي رسالة واحدة فقط."
-                )
-                payload = f"{system_instruction}\n\nرسالة {message.author.display_name}: {clean_prompt}"
-                reply_text, err_reason = await asyncio.to_thread(generate_ai_reply_sync, payload)
+            system_instruction = (
+                "أنت 'طرمبة'، بوت شلة أصدقاء في ديسكورد. "
+                "رد بلهجة سعودية خفيفة ومرح بدون إطالة، وبرد واحد قصير ومباشر."
+            )
+            payload = f"{system_instruction}\n\n{message.author.display_name}: {clean_prompt}"
+            reply_text, err_reason = await asyncio.to_thread(generate_ai_reply_sync, payload)
 
-                if reply_text:
-                    await message.reply(fit_single_discord_message(reply_text))
-                else:
-                    await message.reply(format_friendly_ai_error(err_reason or ""))
+            if reply_text:
+                await message.reply(fit_single_discord_message(reply_text))
+            else:
+                await message.reply(format_friendly_ai_error(err_reason or ""))
         finally:
             async with _MESSAGE_GUARD_LOCK:
                 _IN_FLIGHT_MESSAGE_IDS.discard(message.id)
