@@ -26,6 +26,7 @@ LEADER_USER_ID: int | None = int(LEADER_USER_ID_RAW) if LEADER_USER_ID_RAW.isdig
 ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 _CACHED_AVAILABLE_MODELS: List[str] = []
+_PROCESSED_MESSAGE_IDS: set[int] = set()
 
 HAIL_TZ = ZoneInfo("Asia/Riyadh")
 PRAYER_ANNOUNCE_CHANNEL = "🕌・الأذان"
@@ -464,6 +465,17 @@ def format_friendly_ai_error(raw_error: str) -> str:
         return "⚠️ وصلنا للحد المسموح من طلبات Gemini حالياً (Quota/Rate Limit)، جرب بعد شوي."
     return f"⚠️ تعذر الاتصال بالذكاء الاصطناعي حالياً: `{raw_error[:180]}`"
 
+
+def fit_single_discord_message(text: str, limit: int = 1950) -> str:
+    clean = text.strip()
+    if len(clean) <= limit:
+        return clean
+    truncated = clean[:limit]
+    last_break = max(truncated.rfind("\n"), truncated.rfind(" "))
+    if last_break > limit // 2:
+        truncated = truncated[:last_break]
+    return truncated.rstrip() + "…"
+
 # ==========================================
 # 8. أحداث البوت (تشغيل + ردود الذكاء الاصطناعي)
 # ==========================================
@@ -480,11 +492,19 @@ async def on_message(message: discord.Message):
     if message.author.bot:
         return
 
+    if message.id in _PROCESSED_MESSAGE_IDS:
+        return
+
     is_mentioned = bot.user in message.mentions if bot.user else False
     is_ai_channel = getattr(message.channel, "name", "") in {"شات-مشكل-فلافل", "🥙・شات-مشكل-فلافل"}
     has_trigger_word = any(word in message.content for word in ["طرمبة", "طرمبه"])
 
     if is_mentioned or is_ai_channel or has_trigger_word:
+        _PROCESSED_MESSAGE_IDS.add(message.id)
+        if len(_PROCESSED_MESSAGE_IDS) > 5000:
+            _PROCESSED_MESSAGE_IDS.clear()
+            _PROCESSED_MESSAGE_IDS.add(message.id)
+
         clean_prompt = message.content
         if bot.user:
             clean_prompt = clean_prompt.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "")
@@ -497,14 +517,13 @@ async def on_message(message: discord.Message):
                 "أنت 'طرمبة'، بوت الذكاء الاصطناعي الخاص بسيرفر ديسكورد لشلة أصدقاء "
                 "(قائد السيرفر، محمد، أحمد، عبد الرحمن، خالد، علي). "
                 "تكلم بلهجة سعودية طبيعية وخفيفة وبدون مبالغة، خلك مرح وتميل للمزح الخفيف وعصبيتك على مزح واستعباط بدون أي تجريح أو قسوة. "
-                "جاوب أو عطهم فكرة مفيدة وممتعة في النهاية، وخل ردودك قصيرة وخفيفة."
+                "جاوب أو عطهم فكرة مفيدة وممتعة في النهاية، وخل ردودك قصيرة وخفيفة وفي رسالة واحدة مختصرة."
             )
             payload = f"{system_instruction}\n\nرسالة {message.author.display_name}: {clean_prompt}"
             reply_text, err_reason = await asyncio.to_thread(generate_ai_reply_sync, payload)
 
             if reply_text:
-                for i in range(0, len(reply_text), 1900):
-                    await message.reply(reply_text[i:i + 1900])
+                await message.reply(fit_single_discord_message(reply_text))
             else:
                 await message.reply(format_friendly_ai_error(err_reason or ""))
 
