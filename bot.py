@@ -66,6 +66,36 @@ def is_duplicate_message(message_id: int) -> bool:
         return False
 
 
+def extract_text_from_openrouter_response(data: dict) -> str:
+    choices = data.get("choices") or []
+    if not choices:
+        return ""
+    first = choices[0] or {}
+    msg = first.get("message") or {}
+
+    content = msg.get("content")
+    if isinstance(content, str) and content.strip():
+        return content.strip()
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, dict):
+                txt = item.get("text") or item.get("content") or ""
+                if isinstance(txt, str) and txt.strip():
+                    parts.append(txt.strip())
+            elif isinstance(item, str) and item.strip():
+                parts.append(item.strip())
+        if parts:
+            return "\n".join(parts).strip()
+
+    for fallback_key in ("reasoning", "reasoning_content", "text"):
+        val = msg.get(fallback_key) or first.get(fallback_key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+
+    return ""
+
+
 def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -> tuple[str | None, str | None]:
     url = "https://openrouter.ai/api/v1/chat/completions"
     payload = {
@@ -78,38 +108,48 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
         ],
     }
 
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {FREE_AI_API_KEY}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://majd-ai-bot-2.onrender.com",
-            "X-Title": "Turmbah Bot",
-            "User-Agent": "TurmbahBot/1.0",
-        },
-        method="POST",
-    )
+    last_empty_info = "رد فارغ"
+    for attempt in range(2):
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {FREE_AI_API_KEY}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "https://majd-ai-bot-2.onrender.com",
+                "X-Title": "Turmbah Bot",
+                "User-Agent": "TurmbahBot/1.0",
+            },
+            method="POST",
+        )
 
-    try:
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        choices = data.get("choices") or []
-        if choices:
-            msg = choices[0].get("message") or {}
-            content = (msg.get("content") or "").strip()
-            if content:
-                return content, None
-        return None, f"{model_name}: رد فارغ"
-    except urllib.error.HTTPError as exc:
-        body = ""
         try:
-            body = exc.read().decode("utf-8", errors="ignore")
-        except Exception:
-            pass
-        return None, f"{model_name}: HTTP {exc.code} ({body[:140]})"
-    except Exception as exc:
-        return None, f"{model_name}: {exc}"
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                raw_body = resp.read().decode("utf-8", errors="ignore")
+                data = json.loads(raw_body)
+            text = extract_text_from_openrouter_response(data)
+            if text:
+                return text, None
+            err_obj = data.get("error")
+            if isinstance(err_obj, dict) and err_obj.get("message"):
+                last_empty_info = f"رد فارغ - {err_obj.get('message')}"
+            else:
+                last_empty_info = f"رد فارغ ({raw_body[:100]})"
+            if attempt == 0:
+                time.sleep(0.8)
+                continue
+            return None, f"{model_name}: {last_empty_info}"
+        except urllib.error.HTTPError as exc:
+            body = ""
+            try:
+                body = exc.read().decode("utf-8", errors="ignore")
+            except Exception:
+                pass
+            return None, f"{model_name}: HTTP {exc.code} ({body[:140]})"
+        except Exception as exc:
+            return None, f"{model_name}: {exc}"
+
+    return None, f"{model_name}: {last_empty_info}"
 
 
 def generate_ai_reply_sync(user_prompt: str, author_name: str) -> tuple[str | None, str | None]:
