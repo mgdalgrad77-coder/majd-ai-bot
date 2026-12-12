@@ -14,23 +14,17 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import discord
 from discord.ext import commands
 from discord import app_commands
-from google import genai
-from google.genai import types
 
 # ==========================================
 # 1. إعدادات المفاتيح والبيئة (Environment Variables)
 # ==========================================
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
-GEMINI_API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip()
+FREE_AI_API_KEY = (os.getenv("FREE_AI_API_KEY") or "").strip()
 
 LEADER_USER_ID_RAW = os.getenv("LEADER_USER_ID", "").strip()
 LEADER_USER_ID: int | None = int(LEADER_USER_ID_RAW) if LEADER_USER_ID_RAW.isdigit() else None
 
-ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
-
-PRIMARY_AI_MODELS = [
-    "gemini-3.8-flash",
-]
+FREE_AI_MODEL = "openrouter/free"
 
 _PROCESSED_MESSAGE_IDS: set[int] = set()
 _IN_FLIGHT_MESSAGE_IDS: set[int] = set()
@@ -400,53 +394,59 @@ async def setup_guild_environment(
     return "\n".join(report_lines)
 
 # ==========================================
-# 7. دالة توليد رد الذكاء الاصطناعي وتشخيص الأخطاء
+# 7. دالة توليد رد الذكاء الاصطناعي (OpenRouter المجاني)
 # ==========================================
-def generate_ai_reply_sync(prompt_payload: str) -> tuple[str | None, str | None]:
-    if not ai_client:
-        return None, "مفتاح GEMINI_API_KEY غير مضاف أو فارغ."
+def generate_ai_reply_sync(system_prompt: str, user_prompt: str) -> tuple[str | None, str | None]:
+    if not FREE_AI_API_KEY:
+        return None, "أضف مفتاح FREE_AI_API_KEY في Render أولاً."
 
-    gen_config = types.GenerateContentConfig(
-        temperature=0.8,
-        max_output_tokens=280,
+    url = "https://openrouter.ai/api/v1/chat/completions"
+    payload = {
+        "model": FREE_AI_MODEL,
+        "temperature": 0.8,
+        "max_tokens": 1200,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    f"{system_prompt} "
+                    "أجب مباشرة بجمل عربية كاملة ومفهومة ولا تترك أي جملة ناقصة أبداً."
+                ),
+            },
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {FREE_AI_API_KEY}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://majd-ai-bot-2.onrender.com",
+            "X-Title": "Turmbah Bot",
+            "User-Agent": "TurmbahBot/1.0",
+        },
+        method="POST",
     )
-
-    last_error = "تعذر الحصول على رد من الموديل."
-    for model_name in PRIMARY_AI_MODELS:
-        for attempt in range(2):
-            try:
-                response = ai_client.models.generate_content(
-                    model=model_name,
-                    contents=prompt_payload,
-                    config=gen_config,
-                )
-                text = (getattr(response, "text", None) or "").strip()
-                if text:
-                    return text, None
-                last_error = f"رد فارغ من {model_name}"
-            except Exception as exc:
-                last_error = f"{model_name}: {exc}"
-                err_low = last_error.lower()
-                if attempt == 0 and ("503" in err_low or "429" in err_low or "unavailable" in err_low):
-                    time.sleep(0.4)
-                    continue
-                break
-
-    return None, last_error
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        choices = data.get("choices") or []
+        if choices:
+            content = ((choices[0].get("message") or {}).get("content") or "").strip()
+            if content:
+                return content, None
+        return None, "وصل رد فارغ من OpenRouter."
+    except Exception as exc:
+        return None, f"خطأ الاتصال: {exc}"
 
 
 def format_friendly_ai_error(raw_error: str) -> str:
     lowered = raw_error.lower()
-    if "غير مضاف" in raw_error or "api_key" in lowered or "401" in lowered or "invalid" in lowered or "expired" in lowered:
-        return "⚠️ مشكلة في مفتاح **GEMINI_API_KEY** (تأكد أنه مضاف وصحيح وغير منتهي)."
-    if "429" in lowered or "quota" in lowered or "resource_exhausted" in lowered:
-        detail = raw_error.replace("\n", " ")[:220]
-        return (
-            "⚠️ وصلنا للحد المسموح من طلبات Gemini حالياً (`429 / Quota`).\n"
-            f"**السبب الدقيق:** `{detail}`"
-        )
-    if "503" in lowered or "unavailable" in lowered:
-        return "⚠️ الموديل مضغوط مؤقتاً من Google (`503 UNAVAILABLE`)، جرّب ترسل مرة ثانية بعد شوي."
+    if "free_ai_api_key" in lowered or "401" in lowered or "invalid" in lowered or "unauthorized" in lowered:
+        return "⚠️ تأكد من إضافة مفتاح **FREE_AI_API_KEY** بشكل صحيح في Render."
+    if "429" in lowered or "rate" in lowered:
+        return "⚠️ ضغط مؤقت على المزود المجاني (`429`)، جرّب بعد ثواني."
     return f"⚠️ تعذر الاتصال بالذكاء الاصطناعي حالياً: `{raw_error[:200]}`"
 
 
@@ -540,10 +540,12 @@ async def on_message(message: discord.Message):
 
             system_instruction = (
                 "أنت 'طرمبة'، بوت شلة أصدقاء في ديسكورد. "
-                "رد بلهجة سعودية خفيفة ومرح وسريع بدون تطويل."
+                "سولف بلهجة سعودية خفيفة وسريعة ومرح في رسالة واحدة مرتبة."
             )
-            payload = f"{system_instruction}\n\n{message.author.display_name}: {clean_prompt}"
-            reply_text, err_reason = await asyncio.to_thread(generate_ai_reply_sync, payload)
+            user_line = f"{message.author.display_name}: {clean_prompt}"
+            reply_text, err_reason = await asyncio.to_thread(
+                generate_ai_reply_sync, system_instruction, user_line
+            )
 
             if reply_text:
                 await message.reply(fit_single_discord_message(reply_text))
@@ -732,14 +734,13 @@ def start_keep_alive_server():
 
 if __name__ == "__main__":
     discord_token = os.environ.get("DISCORD_TOKEN") or globals().get("DISCORD_TOKEN")
-    gemini_api_key = os.environ.get("GEMINI_API_KEY") or globals().get("GEMINI_API_KEY")
     leader_user_id = os.environ.get("LEADER_USER_ID") or globals().get("LEADER_USER_ID")
 
     if not discord_token:
         raise ValueError("❌ لم يتم العثور على DISCORD_TOKEN في متغيرات البيئة!")
 
-    if not gemini_api_key:
-        print("⚠️ تحذير: لم يتم العثور على GEMINI_API_KEY في متغيرات البيئة.")
+    if not FREE_AI_API_KEY:
+        print("⚠️ تحذير: لم يتم العثور على FREE_AI_API_KEY في متغيرات البيئة.")
 
     if leader_user_id:
         print("ℹ️ تم العثور على LEADER_USER_ID وسيتم اعتماده.")
