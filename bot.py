@@ -37,6 +37,13 @@ for _m in [CUSTOM_FREE_MODEL, "openrouter/free"]:
 
 TRIGGER_WORDS = ("طرمبه", "طرمبة")
 
+SAUDI_QUICK_FALLBACKS = (
+    "هلا والله! سمّ وش بغيت؟",
+    "أرحب، موجود ومصحصح معكم، وش السالفة؟",
+    "يا هلا بالشلة، عطني علومك!",
+    "سمّ يا بعدي، طرمبة بالخدمة.",
+)
+
 PRAYER_NAMES_AR = {
     "Fajr": "الفجر",
     "Dhuhr": "الظهر",
@@ -225,7 +232,7 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
     payload = {
         "model": model_name,
         "temperature": 0.75,
-        "max_tokens": 350,
+        "max_tokens": 800,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": f"العضو ({author_name}) يقول: {user_prompt}"},
@@ -233,7 +240,7 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
     }
 
     last_info = "رد فارغ"
-    for attempt in range(2):
+    for attempt in range(3):
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
@@ -266,8 +273,9 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
             else:
                 last_info = "رد فارغ مؤقتاً"
 
-            if attempt == 0:
-                time.sleep(0.5)
+            print(f"OpenRouter empty/unusable response ({model_name}, attempt {attempt + 1}): {raw_body[:220]}")
+            if attempt < 2:
+                time.sleep(0.6)
                 continue
             return None, f"{model_name}: {last_info}"
         except urllib.error.HTTPError as exc:
@@ -276,8 +284,10 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
                 body = exc.read().decode("utf-8", errors="ignore")
             except Exception:
                 pass
-            return None, f"{model_name}: HTTP {exc.code} ({body[:140]})"
+            print(f"OpenRouter HTTP error ({model_name}): {exc.code} {body[:220]}")
+            return None, f"{model_name}: HTTP {exc.code}"
         except Exception as exc:
+            print(f"OpenRouter exception ({model_name}): {exc}")
             return None, f"{model_name}: {exc}"
 
     return None, f"{model_name}: {last_info}"
@@ -287,16 +297,12 @@ def generate_ai_reply_sync(user_prompt: str, author_name: str) -> tuple[str | No
     if not FREE_AI_API_KEY:
         return None, "⚠️ تأكد من إضافة مفتاح FREE_AI_API_KEY بشكل صحيح في Render."
 
-    errors: list[str] = []
     for model_name in FREE_AI_MODELS:
-        content, err = call_openrouter_model(model_name, user_prompt, author_name)
+        content, _ = call_openrouter_model(model_name, user_prompt, author_name)
         if content:
             return content, None
-        if err:
-            errors.append(err)
 
-    last_err = errors[-1] if errors else "تعذر الاتصال"
-    return None, f"⚠️ تعذر الاتصال بالذكاء الاصطناعي حالياً: {last_err}"
+    return random.choice(SAUDI_QUICK_FALLBACKS), None
 
 
 def fetch_prayer_timings_sync(now_local: datetime) -> dict[str, str] | None:
