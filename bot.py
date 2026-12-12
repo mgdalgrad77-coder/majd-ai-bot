@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 import random
@@ -26,7 +26,9 @@ PRAYER_TIMEZONE = os.getenv("PRAYER_TIMEZONE", "Asia/Riyadh").strip()
 ADHKAR_INTERVAL_SECONDS = int(os.getenv("ADHKAR_INTERVAL_SECONDS", "7200"))
 
 RAMADAN_COUNTER_CHANNEL_ID = os.getenv("RAMADAN_COUNTER_CHANNEL_ID", "").strip()
+RAMADAN_COUNTER_TEXT_CHANNEL_ID = os.getenv("RAMADAN_COUNTER_TEXT_CHANNEL_ID", "").strip()
 RAMADAN_START_DATE = os.getenv("RAMADAN_START_DATE", "2027-02-07").strip()
+RAMADAN_LIVE_UPDATE_SECONDS = int(os.getenv("RAMADAN_LIVE_UPDATE_SECONDS", "5"))
 
 FREE_AI_MODELS = [m for m in [CUSTOM_FREE_MODEL, "openrouter/free"] if m]
 
@@ -79,6 +81,7 @@ PROCESSED_IDS: dict[int, float] = {}
 ANNOUNCED_PRAYERS: set[str] = set()
 ANNOUNCED_FRIDAY_TASKS: set[str] = set()
 LAST_RAMADAN_CHANNEL_NAME: str = ""
+RAMADAN_LIVE_MESSAGE_IDS: dict[int, int] = {}
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -345,20 +348,44 @@ def fetch_surah_kahf_chunks_sync() -> list[str]:
         return []
 
 
-def compute_ramadan_counter_label(now_local: datetime) -> str:
+def parse_ramadan_target_dt(tz: ZoneInfo) -> datetime:
     try:
-        target_date = datetime.strptime(RAMADAN_START_DATE, "%Y-%m-%d").date()
+        base = datetime.strptime(RAMADAN_START_DATE, "%Y-%m-%d")
     except ValueError:
-        target_date = datetime(2027, 2, 7).date()
+        base = datetime(2027, 2, 7)
+    return datetime(base.year, base.month, base.day, 0, 0, 0, tzinfo=tz)
 
-    today_date = now_local.date()
-    diff_days = (target_date - today_date).days
 
+def compute_ramadan_counter_label(now_local: datetime) -> str:
+    target_dt = parse_ramadan_target_dt(now_local.tzinfo or ZoneInfo(PRAYER_TIMEZONE))
+    diff_days = (target_dt.date() - now_local.date()).days
     if diff_days > 0:
         return f"🌙 باقي على رمضان: {diff_days} يوم"
     if diff_days == 0:
         return "🌙 رمضان اليوم مبارك"
     return "🌙 رمضان كريم"
+
+
+def build_ramadan_live_countdown_text(now_local: datetime) -> str:
+    tz = now_local.tzinfo or ZoneInfo(PRAYER_TIMEZONE)
+    target_dt = parse_ramadan_target_dt(tz)
+    remaining = target_dt - now_local
+
+    if remaining.total_seconds() <= 0:
+        if remaining >= timedelta(days=-30):
+            return "🌙 **رمضان مبارك عليكم يا شباب!** بلغنا الله وإياكم صيامه وقيامه."
+        return "🌙 **رمضان كريم** — ننتظر الموسم القادم بالخير والبركة."
+
+    total_seconds = int(remaining.total_seconds())
+    days = total_seconds // 86400
+    hours = (total_seconds % 86400) // 3600
+    minutes = (total_seconds % 3600) // 60
+    seconds = total_seconds % 60
+
+    return (
+        f"🌙 **عدّاد رمضان الحي**\n"
+        f"⏳ **{days}** يوم · **{hours:02d}** ساعة · **{minutes:02d}** دقيقة · **{seconds:02d}** ثانية"
+    )
 
 
 intents = discord.Intents.default()
@@ -423,31 +450,102 @@ async def get_or_create_ramadan_counter_channels() -> list[discord.VoiceChannel]
     return found
 
 
+async def get_or_create_ramadan_live_text_channels() -> list[discord.TextChannel]:
+    if RAMADAN_COUNTER_TEXT_CHANNEL_ID.isdigit():
+        ch = client.get_channel(int(RAMADAN_COUNTER_TEXT_CHANNEL_ID))
+        if isinstance(ch, discord.TextChannel):
+            return [ch]
+
+    found: list[discord.TextChannel] = []
+    for guild in client.guilds:
+        existing = discord.utils.find(
+            lambda tc: tc.name in ("عداد-رمضان", "رمضان-العد-التنازلي"),
+            guild.text_channels,
+        )
+        if isinstance(existing, discord.TextChannel):
+            found.append(existing)
+            continue
+
+        me = guild.me
+        if me and me.guild_permissions.manage_channels:
+            try:
+                created = await guild.create_text_channel(
+                    name="عداد-رمضان",
+                    reason="إنشاء روم عداد رمضان الحي بالأيام والساعات والدقائق والثواني",
+                )
+                found.append(created)
+            except Exception as exc:
+                print(f"Failed to create Ramadan text counter channel in {guild.name}: {exc}")
+    return found
+
+
+async def update_live_ramadan_messages(now_local: datetime):
+    text_channels = await get_or_create_ramadan_live_text_channels()
+    payload_text = build_ramadan_live_countdown_text(now_local)
+
+    for ch in text_channels:
+        msg_id = RAMADAN_LIVE_MESSAGE_IDS.get(ch.id)
+        msg_obj: discord.Message | None = None
+
+        if msg_id:
+            try:
+                msg_obj = await ch.fetch_message(msg_id)
+            except Exception:
+                msg_obj = None
+
+        if msg_obj is None:
+            try:
+                async for hist_msg in ch.history(limit=10):
+                    if client.user and hist_msg.author.id == client.user.id and "عدّاد رمضان الحي" in hist_msg.content:
+                        msg_obj = hist_msg
+                        RAMADAN_LIVE_MESSAGE_IDS[ch.id] = hist_msg.id
+                        break
+            except Exception:
+                msg_obj = None
+
+        try:
+            if msg_obj is not None:
+                if msg_obj.content != payload_text:
+                    await msg_obj.edit(content=payload_text)
+            else:
+                sent = await ch.send(payload_text)
+                RAMADAN_LIVE_MESSAGE_IDS[ch.id] = sent.id
+        except Exception as exc:
+            print(f"Failed to update live Ramadan counter in #{ch.name}: {exc}")
+
+
 async def ramadan_counter_loop():
     global LAST_RAMADAN_CHANNEL_NAME
     await client.wait_until_ready()
     tz = ZoneInfo(PRAYER_TIMEZONE)
+    last_voice_update = 0.0
+    tick_seconds = max(3, min(30, RAMADAN_LIVE_UPDATE_SECONDS))
 
     while not client.is_closed():
         try:
             now_local = datetime.now(tz)
-            desired_name = compute_ramadan_counter_label(now_local)
-            if desired_name != LAST_RAMADAN_CHANNEL_NAME:
-                channels = await get_or_create_ramadan_counter_channels()
-                updated_any = False
-                for vc in channels:
-                    try:
-                        if vc.name != desired_name:
-                            await vc.edit(name=desired_name, reason="تحديث عداد رمضان")
-                        updated_any = True
-                    except Exception as exc:
-                        print(f"Failed to rename Ramadan channel {vc.name}: {exc}")
-                if updated_any:
-                    LAST_RAMADAN_CHANNEL_NAME = desired_name
+            await update_live_ramadan_messages(now_local)
+
+            now_mono = time.monotonic()
+            if now_mono - last_voice_update >= 600:
+                last_voice_update = now_mono
+                desired_name = compute_ramadan_counter_label(now_local)
+                if desired_name != LAST_RAMADAN_CHANNEL_NAME:
+                    channels = await get_or_create_ramadan_counter_channels()
+                    updated_any = False
+                    for vc in channels:
+                        try:
+                            if vc.name != desired_name:
+                                await vc.edit(name=desired_name, reason="تحديث عداد رمضان")
+                            updated_any = True
+                        except Exception as exc:
+                            print(f"Failed to rename Ramadan channel {vc.name}: {exc}")
+                    if updated_any:
+                        LAST_RAMADAN_CHANNEL_NAME = desired_name
         except Exception as exc:
             print(f"Ramadan counter loop error: {exc}")
 
-        await asyncio.sleep(600)
+        await asyncio.sleep(tick_seconds)
 
 
 async def send_to_targets(messages_list: list[str], delay_between: float = 0.0):
