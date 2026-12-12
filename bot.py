@@ -30,7 +30,7 @@ RAMADAN_COUNTER_TEXT_CHANNEL_ID = os.getenv("RAMADAN_COUNTER_TEXT_CHANNEL_ID", "
 RAMADAN_START_DATE = os.getenv("RAMADAN_START_DATE", "2027-02-07").strip()
 RAMADAN_LIVE_UPDATE_SECONDS = int(os.getenv("RAMADAN_LIVE_UPDATE_SECONDS", "5"))
 
-TRIGGER_WORDS = ("طرمبه", "طرمبة")
+TRIGGER_WORDS = ("طرمبه", "طرمبة", "مجد", "مجد AI")
 
 SAUDI_QUICK_FALLBACKS = (
     "هلا والله وغلا! نورت الشات يا بعدي، وش السالفة ووش علومكم اليوم؟ عطني اللي في بالك ولا تستحي ترى طرمبة مصحصح وجاهز للسوالف والذبات والضحك 😎",
@@ -146,13 +146,19 @@ def is_duplicate_message(message_id: int) -> bool:
         return False
 
 
-def is_bot_mentioned(message: discord.Message, raw_text: str) -> bool:
+def is_bot_mentioned_or_replied(message: discord.Message, raw_text: str) -> bool:
     if not client.user:
         return False
+    uid = client.user.id
     if client.user in message.mentions:
         return True
-    uid = client.user.id
-    return bool(re.search(rf"<@!?{uid}>", raw_text))
+    if re.search(rf"<@!?{uid}>", raw_text):
+        return True
+    if message.reference and message.reference.resolved:
+        ref_author = getattr(message.reference.resolved, "author", None)
+        if ref_author and getattr(ref_author, "id", None) == uid:
+            return True
+    return False
 
 
 def strip_bot_mention(text: str) -> str:
@@ -263,7 +269,7 @@ def call_pollinations_post_sync(user_prompt: str, author_name: str) -> str:
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=5) as resp:
+    with urllib.request.urlopen(req, timeout=3) as resp:
         raw_body = resp.read().decode("utf-8", errors="ignore").strip()
 
     if raw_body.startswith("{"):
@@ -291,7 +297,7 @@ def call_pollinations_get_sync(user_prompt: str, author_name: str) -> str:
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
         },
     )
-    with urllib.request.urlopen(req, timeout=5) as resp:
+    with urllib.request.urlopen(req, timeout=3) as resp:
         raw_body = resp.read().decode("utf-8", errors="ignore").strip()
     return sanitize_saudi_reply(raw_body)
 
@@ -311,13 +317,13 @@ def get_free_models_sync() -> list[str]:
             "https://openrouter.ai/api/v1/models",
             headers={"User-Agent": "TurmbahBot/1.0"},
         )
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with urllib.request.urlopen(req, timeout=3) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore"))
         for item in data.get("data") or []:
             mid = str(item.get("id") or "").strip()
             if mid.endswith(":free") and mid not in models:
                 models.append(mid)
-                if len(models) >= 3:
+                if len(models) >= 2:
                     break
     except Exception:
         pass
@@ -359,7 +365,7 @@ def call_openrouter_fallback_sync(user_prompt: str, author_name: str) -> str:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=5) as resp:
+            with urllib.request.urlopen(req, timeout=3) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="ignore"))
             choices = data.get("choices") or []
             if choices and isinstance(choices[0], dict):
@@ -1124,7 +1130,7 @@ async def on_message(message: discord.Message):
     raw_text = (message.content or "").strip()
     print(f"MSG from {message.author} in #{getattr(message.channel, 'name', 'DM')}: {raw_text!r}")
 
-    mentioned = is_bot_mentioned(message, raw_text)
+    mentioned = is_bot_mentioned_or_replied(message, raw_text)
     has_trigger = any(word in raw_text for word in TRIGGER_WORDS)
 
     if not mentioned and not has_trigger:
