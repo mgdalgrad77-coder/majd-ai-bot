@@ -6,6 +6,7 @@ import random
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -15,6 +16,8 @@ import discord
 from discord import app_commands
 
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
+FREE_AI_API_KEY = os.getenv("FREE_AI_API_KEY", "").strip()
+CUSTOM_FREE_MODEL = os.getenv("FREE_AI_MODEL", "").strip()
 
 PRAYER_CHANNEL_ID = os.getenv("PRAYER_CHANNEL_ID", "").strip()
 PRAYER_CITY = os.getenv("PRAYER_CITY", "Az Zibarah").strip()
@@ -30,19 +33,19 @@ RAMADAN_LIVE_UPDATE_SECONDS = int(os.getenv("RAMADAN_LIVE_UPDATE_SECONDS", "5"))
 TRIGGER_WORDS = ("طرمبه", "طرمبة")
 
 SAUDI_QUICK_FALLBACKS = (
-    "هلا والله وغلا! نورت الشات يا بعدي، وش السالفة ووش علومكم اليوم؟ عطني اللي في بالك ولا تستحي ترى طرمبة مصحصح وجاهز للسوالف والذبات والضحك 😎",
-    "أرحب تراحيب المطر، موجود ومصحصح معكم، وش في بالك اليوم؟ نسولف، ننكت، نلعب، ولا نحسب حسابات ثقيلة؟ سمّ ولا يردك إلا لسانك وخذ راحتك بالكلام!",
-    "يا هلا بالشلة الطيبة، عطني علومك! وش صاير معكم ووش جديد الألعاب والسوالف؟ أنا جاهز أسهب معكم وأعطيكم من الزين والذبات اللي تفتح النفس.",
-    "سمّ يا بعدي، طرمبة بالخدمة وعلى أتم الاستعداد. قل لي وش عندك من سوالف أو أسئلة أو طقطقة عشان نولع الجو ونعيش اللحظة!",
-    "حياك الله يا رجال، وش في بالك اليوم؟ لو تبي نكتة تضحك، أو سالفة تفتح النفس، أو مساعدة في شيء، أنا حاضر وموجود وما أقصر معك.",
-    "أبشر بعزك، قول وش عندك! خذ راحتك في الكلام واسهب، ترى أحب السوالف اللي فيها أخذ وعطاء وضحك بدون تكلف ولا اختصار.",
+    "هلا والله وغلا! نورت الشات يا بعدي، وش السالفة ووش علومكم اليوم؟ عطني اللي في بالك ولا تستحي ترى طرمبة مصحصح وجاهز للسوالف والذبات 😎",
+    "أرحب تراحيب المطر، موجود ومصحصح معكم، وش في بالك اليوم؟ نسولف، ننكت، نلعب، ولا نحسب حسابات ثقيلة؟ سمّ ولا يردك إلا لسانك!",
+    "يا هلا بالشلة الطيبة، عطني علومك! وش صاير معكم ووش جديد الألعاب والسوالف؟ أنا جاهز أسهب معكم وأعطيكم من الزين.",
+    "سمّ يا بعدي، طرمبة بالخدمة وعلى أتم الاستعداد. قل لي وش عندك من سوالف أو أسئلة أو طقطقة عشان نولع الجو!",
+    "حياك الله يا رجال، وش في بالك اليوم؟ لو تبي نكتة تضحك، أو سالفة تفتح النفس، أو مساعدة في شيء، أنا حاضر وموجود.",
+    "أبشر بعزك، قول وش عندك! خذ راحتك في الكلام واسهب، ترى أحب السوالف اللي فيها أخذ وعطاء وضحك بدون تكلف.",
 )
 
 SAUDI_JOKES_AND_BANTER = (
-    "اسمع هذي يا بعدي: مرة واحد بخيل اشترى لعياله آيس كريم، لحسه ووزع عليهم الأعواد وقال لهم: ترى الطعم واصل للخشب بس خلوا عندكم خيال واسع وعيشوا الجو 😂🔥",
-    "خذ هذي على الطاير: ليش الكتاب دايم يحس إنه مظلوم؟ لأن كل ما فتحوا صفحة قلبوها، وإذا زعلوا سكّروه ورموه في الزاوية... حياة صعبة والله بس صامل 😂",
-    "وش يقول الجدار للجدار؟ يقول له: اسمع ترى أنا شايل السقف فوق راسي وأنت متكي، خلنا نلتقي عند الزاوية ونتفاهم على الوضع ونشوف من اللي تعبان أكثر 😎😂",
-    "عشان تضحك من قلب: أنا أكثر واحد يشتغل في السيرفر ليل نهار ولا أحد يعطيني راتب، حتى البسكويت يجيني بالقطارة، بس يلا فداكم الشغل والوناسة والطقطقة 😂",
+    "اسمع هذي يا بعدي: مرة واحد بخيل اشترى لعياله آيس كريم، لحسه ووزع عليهم الأعواد وقال لهم: ترى الطعم واصل للخشب بس خلوا عندكم خيال واسع 😂🔥",
+    "خذ هذي على الطاير: ليش الكتاب دايم يحس إنه مظلوم؟ لأن كل ما فتحوا صفحة قلبوها، وإذا زعلوا سكّروه ورموه في الزاوية... حياة صعبة والله 😂",
+    "وش يقول الجدار للجدار؟ يقول له: اسمع ترى أنا شايل السقف فوق راسي وأنت متكي، خلنا نلتقي عند الزاوية ونتفاهم على الوضع 😎😂",
+    "عشان تضحك من قلب: أنا أكثر واحد يشتغل في السيرفر ليل نهار ولا أحد يعطيني راتب، حتى البسكويت يجيني بالقطارة، بس يلا فداكم الشغل والوناسة 😂",
 )
 
 SAUDI_STORIES = (
@@ -51,6 +54,8 @@ SAUDI_STORIES = (
 )
 
 LAST_FALLBACK_REPLY = ""
+CACHED_FREE_MODELS: list[str] = []
+CACHED_MODELS_TS: float = 0.0
 
 PRAYER_NAMES_AR = {
     "Fajr": "الفجر",
@@ -163,7 +168,7 @@ def try_safe_math_reply(prompt: str) -> str | None:
                 formatted = f"{result:.4f}".rstrip("0").rstrip(".")
         else:
             formatted = str(result)
-        return f"الحسبة تطلع **{formatted}** يا بعدي 😎 ولا يهمك، لو عندك حسبة ثانية أو سؤال أوسع عطني إياه وأنا أضبطك!"
+        return f"الحسبة تطلع **{formatted}** يا بعدي 😎 ولا يهمك، لو عندك حسبة ثانية أو سؤال أوسع عطني إياه!"
     except Exception:
         return None
 
@@ -203,8 +208,8 @@ def pick_smart_fallback(user_prompt: str) -> str:
         pool = SAUDI_STORIES
     elif any(k in low for k in ("عرب سبن", "arab spin", "ارسبين", "ايمع", "روبلوكس")):
         pool = (
-            "عرب سبن واللعب مع الشلة يبيله مزاج رايق وطقطقة على أصولها! قل لي وش تبي بالضبط ووش ناويين نسوي في القيم وأنا معك خطوة بخطوة ونسولف ونضحك 😎",
-            "والله اللعب يحلى يوم تجتمع الشلة وتفتح السوالف والضحك والذبات، عطني علومك وش ناويين عليه اليوم؟",
+            "عرب سبن واللعب مع الشلة يبيله مزاج رايق وطقطقة على أصولها! قل لي وش تبي بالضبط ووش ناويين نسوي في القيم وأنا معك خطوة بخطوة 😎",
+            "والله اللعب يحلى يوم تجتمع الشلة وتفتح السوالف والضحك، عطني علومك وش ناويين عليه اليوم؟",
         )
     else:
         pool = SAUDI_QUICK_FALLBACKS
@@ -215,54 +220,83 @@ def pick_smart_fallback(user_prompt: str) -> str:
     return chosen
 
 
-def call_pollinations_post_sync(user_prompt: str, author_name: str) -> str:
-    url = "https://text.pollinations.ai/"
+def get_free_models_sync() -> list[str]:
+    global CACHED_FREE_MODELS, CACHED_MODELS_TS
+    now = time.time()
+    if CACHED_FREE_MODELS and (now - CACHED_MODELS_TS) < 1800:
+        return CACHED_FREE_MODELS
+
+    models: list[str] = []
+    if CUSTOM_FREE_MODEL:
+        models.append(CUSTOM_FREE_MODEL)
+
+    try:
+        req = urllib.request.Request(
+            "https://openrouter.ai/api/v1/models",
+            headers={"User-Agent": "TurmbahBot/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        for item in data.get("data") or []:
+            mid = str(item.get("id") or "").strip()
+            if mid.endswith(":free") and mid not in models:
+                models.append(mid)
+                if len(models) >= 6:
+                    break
+    except Exception:
+        pass
+
+    if "openrouter/free" not in models:
+        models.append("openrouter/free")
+
+    CACHED_FREE_MODELS = models
+    CACHED_MODELS_TS = now
+    return models
+
+
+def call_openrouter_sync(model_name: str, user_prompt: str, author_name: str) -> str:
+    if not FREE_AI_API_KEY:
+        return ""
+
     payload = {
+        "model": model_name,
+        "temperature": 0.8,
+        "max_tokens": 900,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {
                 "role": "user",
-                "content": f"العضو ({author_name}) يقول: {user_prompt}\n(تكلّم بإسهاب ومرح وعفوية باللهجة السعودية وكثّر الكلام والذبات والسوالف ولا تختصر)",
+                "content": f"العضو ({author_name}) يقول: {user_prompt}\n(تكلّم بإسهاب ومرح وعفوية باللهجة السعودية ولا تختصر بسطر واحد)",
             },
         ],
-        "model": "openai",
-        "max_tokens": 900,
-        "seed": random.randint(1, 999999),
     }
     req = urllib.request.Request(
-        url,
+        "https://openrouter.ai/api/v1/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
         headers={
+            "Authorization": f"Bearer {FREE_AI_API_KEY}",
             "Content-Type": "application/json",
+            "HTTP-Referer": "https://majd-ai-bot-2.onrender.com",
+            "X-Title": "Turmbah Bot",
             "User-Agent": "TurmbahBot/1.0",
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=8) as resp:
-        raw_body = resp.read().decode("utf-8", errors="ignore").strip()
-
-    if raw_body.startswith("{"):
-        try:
-            parsed = json.loads(raw_body)
-            choices = parsed.get("choices") or []
-            if choices and isinstance(choices[0], dict):
-                msg = choices[0].get("message") or {}
-                if isinstance(msg.get("content"), str):
-                    return sanitize_saudi_reply(msg["content"])
-        except Exception:
-            pass
-
-    return sanitize_saudi_reply(raw_body)
-
-
-def call_pollinations_get_sync(user_prompt: str, author_name: str) -> str:
-    prompt_q = urllib.parse.quote(f"{user_prompt} (كثّر الكلام وتكلّم بإسهاب وسوالف وذبات بلهجة سعودية عفوية بدون اختصار)")
-    sys_q = urllib.parse.quote(SYSTEM_PROMPT)
-    url = f"https://text.pollinations.ai/{prompt_q}?system={sys_q}&model=openai"
-    req = urllib.request.Request(url, headers={"User-Agent": "TurmbahBot/1.0"})
-    with urllib.request.urlopen(req, timeout=8) as resp:
-        raw_body = resp.read().decode("utf-8", errors="ignore").strip()
-    return sanitize_saudi_reply(raw_body)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            raw_body = resp.read().decode("utf-8", errors="ignore").strip()
+        data = json.loads(raw_body)
+        choices = data.get("choices") or []
+        if choices and isinstance(choices[0], dict):
+            msg = choices[0].get("message") or {}
+            content = msg.get("content")
+            if isinstance(content, str) and content.strip():
+                return sanitize_saudi_reply(content)
+    except urllib.error.HTTPError as exc:
+        print(f"OpenRouter HTTP {exc.code} ({model_name})")
+    except Exception as exc:
+        print(f"OpenRouter error ({model_name}): {exc}")
+    return ""
 
 
 def generate_ai_reply_sync(user_prompt: str, author_name: str) -> str:
@@ -270,13 +304,10 @@ def generate_ai_reply_sync(user_prompt: str, author_name: str) -> str:
     if math_ans:
         return math_ans
 
-    for fn in (call_pollinations_post_sync, call_pollinations_get_sync):
-        try:
-            reply = fn(user_prompt, author_name)
-            if reply and "pollinations" not in reply.lower() and "404" not in reply:
-                return reply
-        except Exception as exc:
-            print(f"AI provider error ({fn.__name__}): {exc}")
+    for model_name in get_free_models_sync():
+        reply = call_openrouter_sync(model_name, user_prompt, author_name)
+        if reply:
+            return reply
 
     return pick_smart_fallback(user_prompt)
 
@@ -985,7 +1016,7 @@ async def remove_role_command(interaction: discord.Interaction, member: discord.
         await member.remove_roles(role, reason=f"سحب رتبة بواسطة {interaction.user}")
         await interaction.response.send_message(f"✅ تم سحب رتبة **{role.name}** من {member.mention}.")
     except discord.Forbidden:
-        await interaction.response.send_message("⚠️ ارفع رتبة البوت فوق الرتبة المطلوبة سحبها.")
+        await interaction.response.send_message("⚠️ ارفع رتبة البوت فوق الرتبة المطلوب سحبها.")
     except Exception as exc:
         await interaction.response.send_message(f"⚠️ تعذر سحب الرتبة: {exc}", ephemeral=True)
 
@@ -1040,7 +1071,7 @@ async def on_message(message: discord.Message):
         clean_prompt = clean_prompt.replace(f"<@{client.user.id}>", "").replace(f"<@!{client.user.id}>", "")
     for word in TRIGGER_WORDS:
         clean_prompt = clean_prompt.replace(word, "")
-    clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا سالفة أو نكتة طويلة ومضحكة وكثّر الكلام وسولف معنا."
+    clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا سالفة أو نكتة طويلة ومضحكة وسولف معنا."
 
     async with message.channel.typing():
         final_text = await asyncio.to_thread(
