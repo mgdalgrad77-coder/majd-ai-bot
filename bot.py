@@ -6,7 +6,6 @@ import random
 import re
 import threading
 import time
-import traceback
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -16,8 +15,6 @@ import discord
 from discord import app_commands
 
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
-FREE_AI_API_KEY = os.getenv("FREE_AI_API_KEY", "").strip()
-CUSTOM_FREE_MODEL = os.getenv("FREE_AI_MODEL", "").strip()
 
 PRAYER_CHANNEL_ID = os.getenv("PRAYER_CHANNEL_ID", "").strip()
 PRAYER_CITY = os.getenv("PRAYER_CITY", "Az Zibarah").strip()
@@ -30,32 +27,30 @@ RAMADAN_COUNTER_TEXT_CHANNEL_ID = os.getenv("RAMADAN_COUNTER_TEXT_CHANNEL_ID", "
 RAMADAN_START_DATE = os.getenv("RAMADAN_START_DATE", "2027-02-07").strip()
 RAMADAN_LIVE_UPDATE_SECONDS = int(os.getenv("RAMADAN_LIVE_UPDATE_SECONDS", "5"))
 
-TRIGGER_WORDS = ("طرمبه", "طرمبة", "مجد", "مجد AI")
+TRIGGER_WORDS = ("طرمبه", "طرمبة")
 
 SAUDI_QUICK_FALLBACKS = (
-    "هلا والله وغلا! نورت الشات يا بعدي، وش السالفة ووش علومكم اليوم؟ عطني اللي في بالك ولا تستحي ترى طرمبة مصحصح وجاهز للسوالف والذبات والضحك 😎",
-    "أرحب تراحيب المطر، موجود ومصحصح معكم، وش في بالك اليوم؟ نسولف، ننكت، نلعب، ولا نحسب حسابات ثقيلة؟ سمّ ولا يردك إلا لسانك وخذ راحتك بالكلام!",
-    "يا هلا بالشلة الطيبة، عطني علومك! وش صاير معكم ووش جديد الألعاب والسوالف؟ أنا جاهز أسهب معكم وأعطيكم من الزين والذبات اللي تفتح النفس.",
-    "سمّ يا بعدي، طرمبة بالخدمة وعلى أتم الاستعداد. قل لي وش عندك من سوالف أو أسئلة أو طقطقة عشان نولع الجو ونعيش اللحظة!",
-    "حياك الله يا رجال، وش في بالك اليوم؟ لو تبي نكتة تضحك، أو سالفة تفتح النفس، أو مساعدة في شيء، أنا حاضر وموجود وما أقصر معك.",
-    "أبشر بعزك، قول وش عندك! خذ راحتك في الكلام واسهب، ترى أحب السوالف اللي فيها أخذ وعطاء وضحك بدون تكلف ولا اختصار.",
+    "هلا والله! سمّ وش بغيت؟",
+    "أرحب، موجود ومصحصح معكم، وش السالفة؟",
+    "يا هلا بالشلة، عطني علومك!",
+    "سمّ يا بعدي، طرمبة بالخدمة.",
+    "حياك الله، وش في بالك اليوم؟",
+    "أبشر بعزك، قول وش عندك؟",
 )
 
 SAUDI_JOKES_AND_BANTER = (
-    "اسمع هذي يا بعدي: أستاذ رياضيات سأل طالبه: لو معك عشر تفاحات وأخذت منك أربع كم يبقى؟ قال له: عشر! قال له: كيف عشر؟ قال له: لأني ما عطيتك أصلاً 😂🔥",
-    "خذ هذي على الطاير: أستاذ رياضيات قال للطلاب: المسألة سهلة جداً بس تحتاج شوية تركيز... ومن بعدها نص الفصل دخل في غيبوبة حسابية 😂",
-    "وش يقول الجدار للجدار؟ يقول له: اسمع ترى أنا شايل السقف فوق راسي وأنت متكي، خلنا نلتقي عند الزاوية ونتفاهم على الوضع ونشوف من اللي تعبان أكثر 😎😂",
-    "عشان تضحك من قلب: أنا أكثر واحد يشتغل في السيرفر ليل نهار ولا أحد يعطيني راتب، حتى البسكويت يجيني بالقطارة، بس يلا فداكم الشغل والوناسة والطقطقة 😂",
+    "مرة واحد بخيل اشترى لعياله آيس كريم، لحسه ووزع عليهم الأعواد 😂",
+    "ليش الكتاب دايم حزين؟ لأن فيه أوراق كثيرة مقطّعة... لا أمزح، لأن قصته تضيّق الصدر 😂",
+    "وش يقول الجدار للجدار؟ نلتقي عند الزاوية 😎",
+    "عشان تضحك من قلب: أنا أكثر واحد يشتغل في السيرفر ولا أحد يعطيني راتب، حتى البسكويت يجي بالقطارة 😂",
 )
 
 SAUDI_STORIES = (
-    "اسمع السالفة اللي صارت: مرة دخلنا قيم متحمسين ومجهزين العدة، ما كملنا خمس دقايق إلا نص التيم طالع والباقي يطقطقون على البنق اللي يرقص. آخر شيء قفلناها وفتحنا سوالف وضحك أبرك لنا من عوار الراس والجلط 😂",
-    "أمس واحد من الشلة يحلف بالله إنه فاهم الماب صم وهو أول مرة يطبّه، دخل وراح يمين يسار ولف لفتين ورجع لنفس النقطة يقول: يا عيال وش السحر هذا، ليش المكان يدور؟ متنا عليه ضحك 😂",
+    "مرة دخلنا قيم ما كمل خمس دقايق إلا نص التيم طالع، والباقي يطقطقون على البنق. آخر شيء قفلناها وفتحنا سوالف أحسن من عوار الراس 😂",
+    "أمس واحد من الشلة يحلف إنه فاهم الماب وهو أول مرة يشوفه، دخل وراح يمين يسار ورجع لنفس النقطة يقول: يا عيال وش السحر هذا؟ 😂",
 )
 
 LAST_FALLBACK_REPLY = ""
-CACHED_FREE_MODELS: list[str] = []
-CACHED_MODELS_TS: float = 0.0
 
 PRAYER_NAMES_AR = {
     "Fajr": "الفجر",
@@ -93,10 +88,9 @@ ADHKAR_LIST = (
 )
 
 SYSTEM_PROMPT = (
-    "أنت 'طرمبة'، بوت شلة سعودي خفيف دم وفاهم وسوالفجي في ديسكورد. "
-    "تكلم مباشرة بلهجة سعودية طبيعية وعفوية ومريحة وثرية للشلة (مثل: هلا، وش فيك، يا رجال، يلعن بليسك، عوافي، زين، طقطقة، ننتظر، وش رايك، حن، يا بعدي، سمّ). "
-    "لا تقتصر على رد قصير أو جملة واحدة؛ أسهب في الكلام، واسولف بروح مرحة وحيوية، وادخل في التفاصيل إذا سألوك، وعطهم ذبات ونكت عفوية ومضحكة وممتعة على الطاير. "
-    "تجاوب بذكاء وسلاسة كمساعد فاهم في كل شيء (حساب ورياضيات، ألعاب، روبلوكس ومابات مثل عرب سبن، أسئلة، سوالف، نصائح). "
+    "أنت 'طرمبة'، بوت شلة سعودي خفيف دم وفاهم في ديسكورد. "
+    "تكلم مباشرة بلهجة سعودية طبيعية وعفوية ومريحة للشلة (مثل: هلا، وش فيك، يا رجال، يلعن بليسك، عوافي، زين، طقطقة، ننتظر، وش رايك، حن). "
+    "تجاوب بذكاء وسلاسة كمساعد فاهم في كل شيء (حساب ورياضيات، ألعاب، روبلوكس ومابات مثل عرب سبن، أسئلة، سوالف، نصائح)، وتنكّت نكت عفوية ومضحكة وقصيرة على الطاير. "
     "إذا أحد تحرش أو استهبل، رد عليه بقصف خفيف ومرح يضحك بدون ألفاظ بذيئة أو إساءات خطيرة. "
     "لا تقدر تشوف الصور، فإذا سألوك عن الصور قل بمرح إنك تشوف الكلام بس. "
     "اكتب كلامك النهائي فقط باللهجة السعودية بدون أي مقدمات أو شرح للتعليمات."
@@ -146,28 +140,6 @@ def is_duplicate_message(message_id: int) -> bool:
         return False
 
 
-def is_bot_mentioned_or_replied(message: discord.Message, raw_text: str) -> bool:
-    if not client.user:
-        return False
-    uid = client.user.id
-    if client.user in message.mentions:
-        return True
-    if re.search(rf"<@!?{uid}>", raw_text):
-        return True
-    if message.reference and message.reference.resolved:
-        ref_author = getattr(message.reference.resolved, "author", None)
-        if ref_author and getattr(ref_author, "id", None) == uid:
-            return True
-    return False
-
-
-def strip_bot_mention(text: str) -> str:
-    if not client.user:
-        return text
-    uid = client.user.id
-    return re.sub(rf"<@!?{uid}>", "", text)
-
-
 def try_safe_math_reply(prompt: str) -> str | None:
     expr = prompt.strip()
     expr = expr.replace("×", "*").replace("÷", "/").replace("،", "").replace(",", "")
@@ -190,7 +162,7 @@ def try_safe_math_reply(prompt: str) -> str | None:
                 formatted = f"{result:.4f}".rstrip("0").rstrip(".")
         else:
             formatted = str(result)
-        return f"الحسبة تطلع **{formatted}** يا بعدي 😎 ولا يهمك، لو عندك حسبة ثانية أو سؤال أوسع عطني إياه وأنا أضبطك!"
+        return f"الحسبة تطلع **{formatted}** يا بعدي 😎"
     except Exception:
         return None
 
@@ -198,10 +170,6 @@ def try_safe_math_reply(prompt: str) -> str | None:
 def sanitize_saudi_reply(text: str) -> str:
     raw = (text or "").strip()
     if not raw:
-        return ""
-
-    low = raw.lower()
-    if "<html" in low or "<!doctype" in low or "<script" in low or "cloudflare" in low:
         return ""
 
     raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL | re.IGNORECASE).strip()
@@ -219,9 +187,9 @@ def sanitize_saudi_reply(text: str) -> str:
     if not cleaned_lines:
         return ""
 
-    final_text = " ".join(cleaned_lines[:10]).strip()
+    final_text = " ".join(cleaned_lines[:5]).strip()
     final_text = re.sub(r"\s{2,}", " ", final_text).strip()
-    return final_text[:1900]
+    return final_text[:1800]
 
 
 def pick_smart_fallback(user_prompt: str) -> str:
@@ -234,8 +202,8 @@ def pick_smart_fallback(user_prompt: str) -> str:
         pool = SAUDI_STORIES
     elif any(k in low for k in ("عرب سبن", "arab spin", "ارسبين", "ايمع", "روبلوكس")):
         pool = (
-            "عرب سبن واللعب مع الشلة يبيله مزاج رايق وطقطقة على أصولها! قل لي وش تبي بالضبط ووش ناويين نسوي في القيم وأنا معك خطوة بخطوة ونسولف ونضحك 😎",
-            "والله اللعب يحلى يوم تجتمع الشلة وتفتح السوالف والضحك والذبات، عطني علومك وش ناويين عليه اليوم؟",
+            "عرب سبن واللعب يبيله مزاج رايق! قل لي وش تبي بالضبط وأنا معك 😎",
+            "والله اللعب يحلى مع الشلة، عطني علومك وش ناويين عليه؟",
         )
     else:
         pool = SAUDI_QUICK_FALLBACKS
@@ -251,10 +219,7 @@ def call_pollinations_post_sync(user_prompt: str, author_name: str) -> str:
     payload = {
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": f"العضو ({author_name}) يقول: {user_prompt}\n(تكلّم بإسهاب ومرح وعفوية باللهجة السعودية وكثّر الكلام والذبات والسوالف ولا تختصر)",
-            },
+            {"role": "user", "content": f"العضو ({author_name}) يقول: {user_prompt}"},
         ],
         "model": "openai",
         "seed": random.randint(1, 999999),
@@ -264,12 +229,11 @@ def call_pollinations_post_sync(user_prompt: str, author_name: str) -> str:
         data=json.dumps(payload).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
-            "Accept": "text/plain, application/json",
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "User-Agent": "TurmbahBot/1.0",
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=3) as resp:
+    with urllib.request.urlopen(req, timeout=8) as resp:
         raw_body = resp.read().decode("utf-8", errors="ignore").strip()
 
     if raw_body.startswith("{"):
@@ -287,96 +251,13 @@ def call_pollinations_post_sync(user_prompt: str, author_name: str) -> str:
 
 
 def call_pollinations_get_sync(user_prompt: str, author_name: str) -> str:
-    prompt_q = urllib.parse.quote(f"{user_prompt} (كثّر الكلام وتكلّم بإسهاب وسوالف وذبات بلهجة سعودية عفوية بدون اختصار)")
+    prompt_q = urllib.parse.quote(f"{user_prompt} (رد بلهجة سعودية قصيرة وعفوية بدون مقدمات)")
     sys_q = urllib.parse.quote(SYSTEM_PROMPT)
     url = f"https://text.pollinations.ai/{prompt_q}?system={sys_q}&model=openai"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "text/plain",
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=3) as resp:
+    req = urllib.request.Request(url, headers={"User-Agent": "TurmbahBot/1.0"})
+    with urllib.request.urlopen(req, timeout=8) as resp:
         raw_body = resp.read().decode("utf-8", errors="ignore").strip()
     return sanitize_saudi_reply(raw_body)
-
-
-def get_free_models_sync() -> list[str]:
-    global CACHED_FREE_MODELS, CACHED_MODELS_TS
-    now = time.time()
-    if CACHED_FREE_MODELS and (now - CACHED_MODELS_TS) < 1800:
-        return CACHED_FREE_MODELS
-
-    models: list[str] = []
-    if CUSTOM_FREE_MODEL:
-        models.append(CUSTOM_FREE_MODEL)
-
-    try:
-        req = urllib.request.Request(
-            "https://openrouter.ai/api/v1/models",
-            headers={"User-Agent": "TurmbahBot/1.0"},
-        )
-        with urllib.request.urlopen(req, timeout=3) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-        for item in data.get("data") or []:
-            mid = str(item.get("id") or "").strip()
-            if mid.endswith(":free") and mid not in models:
-                models.append(mid)
-                if len(models) >= 2:
-                    break
-    except Exception:
-        pass
-
-    if "openrouter/free" not in models:
-        models.append("openrouter/free")
-
-    CACHED_FREE_MODELS = models
-    CACHED_MODELS_TS = now
-    return models
-
-
-def call_openrouter_fallback_sync(user_prompt: str, author_name: str) -> str:
-    if not FREE_AI_API_KEY:
-        return ""
-    for model_name in get_free_models_sync():
-        payload = {
-            "model": model_name,
-            "temperature": 0.8,
-            "max_tokens": 900,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {
-                    "role": "user",
-                    "content": f"العضو ({author_name}) يقول: {user_prompt}\n(تكلّم بإسهاب ومرح وعفوية باللهجة السعودية وكثّر الكلام والذبات والسوالف)",
-                },
-            ],
-        }
-        req = urllib.request.Request(
-            "https://openrouter.ai/api/v1/chat/completions",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {FREE_AI_API_KEY}",
-                "Content-Type": "application/json",
-                "HTTP-Referer": "https://majd-ai-bot-2.onrender.com",
-                "X-Title": "Turmbah Bot",
-                "User-Agent": "TurmbahBot/1.0",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=3) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            choices = data.get("choices") or []
-            if choices and isinstance(choices[0], dict):
-                msg = choices[0].get("message") or {}
-                if isinstance(msg.get("content"), str) and msg["content"].strip():
-                    cleaned = sanitize_saudi_reply(msg["content"])
-                    if cleaned:
-                        return cleaned
-        except Exception:
-            continue
-    return ""
 
 
 def generate_ai_reply_sync(user_prompt: str, author_name: str) -> str:
@@ -384,7 +265,7 @@ def generate_ai_reply_sync(user_prompt: str, author_name: str) -> str:
     if math_ans:
         return math_ans
 
-    for fn in (call_pollinations_post_sync, call_pollinations_get_sync, call_openrouter_fallback_sync):
+    for fn in (call_pollinations_post_sync, call_pollinations_get_sync):
         try:
             reply = fn(user_prompt, author_name)
             if reply and "pollinations" not in reply.lower() and "404" not in reply:
@@ -1081,7 +962,7 @@ async def give_role_command(interaction: discord.Interaction, member: discord.Me
         await member.add_roles(role, reason=f"إضافة رتبة بواسطة {interaction.user}")
         await interaction.response.send_message(f"✅ تم إعطاء رتبة **{role.name}** إلى {member.mention}.")
     except discord.Forbidden:
-        await interaction.response.send_message("⚠️ ارفع رتبة البوت فوق رتبة العضو والرتبة المضافة.")
+        await interaction.response.send_message("⚠️ ارفع رتبة البوت فوق الرتبة المطلوبة.", ephemeral=True)
     except Exception as exc:
         await interaction.response.send_message(f"⚠️ تعذر إعطاء الرتبة: {exc}", ephemeral=True)
 
@@ -1099,7 +980,7 @@ async def remove_role_command(interaction: discord.Interaction, member: discord.
         await member.remove_roles(role, reason=f"سحب رتبة بواسطة {interaction.user}")
         await interaction.response.send_message(f"✅ تم سحب رتبة **{role.name}** من {member.mention}.")
     except discord.Forbidden:
-        await interaction.response.send_message("⚠️ ارفع رتبة البوت فوق الرتبة المطلوبة سحبها.")
+        await interaction.response.send_message("⚠️ ارفع رتبة البوت فوق الرتبة المطلوبة.", ephemeral=True)
     except Exception as exc:
         await interaction.response.send_message(f"⚠️ تعذر سحب الرتبة: {exc}", ephemeral=True)
 
@@ -1119,7 +1000,7 @@ async def on_ready():
         await tree.sync()
     except Exception as exc:
         print(f"Slash sync warning: {exc}")
-    print(f"Logged in as {client.user} (id={client.user.id if client.user else None})")
+    print(f"Logged in as {client.user}")
 
 
 @client.event
@@ -1128,56 +1009,44 @@ async def on_message(message: discord.Message):
         return
 
     raw_text = (message.content or "").strip()
-    print(f"MSG from {message.author} in #{getattr(message.channel, 'name', 'DM')}: {raw_text!r}")
+    if not raw_text:
+        return
 
-    mentioned = is_bot_mentioned_or_replied(message, raw_text)
+    is_mentioned = client.user in message.mentions if client.user else False
     has_trigger = any(word in raw_text for word in TRIGGER_WORDS)
 
-    if not mentioned and not has_trigger:
-        if not raw_text:
-            print("WARNING: raw_text is empty -> Check MESSAGE CONTENT INTENT in Discord Developer Portal!")
+    if not is_mentioned and not has_trigger:
         return
 
     if is_duplicate_message(message.id):
         return
 
-    try:
-        if await handle_pin_request(message, raw_text):
-            return
+    if await handle_pin_request(message, raw_text):
+        return
 
-        if await handle_channel_actions(message, raw_text):
-            return
+    if await handle_channel_actions(message, raw_text):
+        return
 
-        if await handle_role_actions(message, raw_text):
-            return
+    if await handle_role_actions(message, raw_text):
+        return
 
-        clean_prompt = strip_bot_mention(raw_text)
-        for word in TRIGGER_WORDS:
-            clean_prompt = clean_prompt.replace(word, "")
-        clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا سالفة أو نكتة طويلة ومضحكة وكثّر الكلام وسولف معنا."
+    clean_prompt = raw_text
+    if client.user:
+        clean_prompt = clean_prompt.replace(f"<@{client.user.id}>", "").replace(f"<@!{client.user.id}>", "")
+    for word in TRIGGER_WORDS:
+        clean_prompt = clean_prompt.replace(word, "")
+    clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا نكتة أو سالفة حلوة على الطاير."
 
-        async with message.channel.typing():
-            final_text = await asyncio.to_thread(
-                generate_ai_reply_sync, clean_prompt, message.author.display_name
-            )
+    async with message.channel.typing():
+        final_text = await asyncio.to_thread(
+            generate_ai_reply_sync, clean_prompt, message.author.display_name
+        )
 
-        await send_clean_response(message.channel, final_text)
-    except Exception as exc:
-        print(f"on_message error: {exc}")
-        try:
-            await message.channel.send(pick_smart_fallback(raw_text))
-        except Exception:
-            pass
+    await send_clean_response(message.channel, final_text)
 
 
 if __name__ == "__main__":
-    try:
-        if not DISCORD_TOKEN:
-            raise RuntimeError("DISCORD_TOKEN is missing in Render environment variables.")
-        threading.Thread(target=run_health_server, daemon=True).start()
-        client.run(DISCORD_TOKEN)
-    except Exception:
-        print("FATAL BOT CRASH:")
-        traceback.print_exc()
-        time.sleep(5)
-        raise SystemExit(1)
+    if not DISCORD_TOKEN:
+        raise RuntimeError("DISCORD_TOKEN is missing in Render environment variables.")
+    threading.Thread(target=run_health_server, daemon=True).start()
+    client.run(DISCORD_TOKEN)
