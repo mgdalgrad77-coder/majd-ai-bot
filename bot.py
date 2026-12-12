@@ -25,15 +25,39 @@ LEADER_USER_ID: int | None = int(LEADER_USER_ID_RAW) if LEADER_USER_ID_RAW.isdig
 
 ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
-GEMINI_MODELS_FALLBACK = [
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
-    "gemini-1.5-flash",
-]
+_CACHED_AVAILABLE_MODELS: List[str] = []
 
 HAIL_TZ = ZoneInfo("Asia/Riyadh")
 PRAYER_ANNOUNCE_CHANNEL = "🕌・الأذان"
 DHIKR_ANNOUNCE_CHANNEL = "📿・الأذكار"
+
+PRAYER_MESSAGES: Dict[str, tuple[str, str]] = {
+    "Fajr": (
+        "الفجر",
+        "🌅 **أذّن الفجر في حائل ({time})**\n"
+        "هدّوا السوالف وشدّوا حيلكم لصلاة الفجر، تقبّل الله منا ومنكم يا شباب! 🤍",
+    ),
+    "Dhuhr": (
+        "الظهر",
+        "☀️ **أذّن الظهر في حائل ({time})**\n"
+        "حيّوا على صلاة الظهر يا شلة، الله يتقبل منا ومنكم ويعطيكم العافية! ✨",
+    ),
+    "Asr": (
+        "العصر",
+        "🌤️ **أذّن العصر في حائل ({time})**\n"
+        "لا يفوتكم أجر صلاة العصر، تقبّل الله منا ومنكم جميعاً! 🌿",
+    ),
+    "Maghrib": (
+        "المغرب",
+        "🌇 **أذّن المغرب في حائل ({time})**\n"
+        "حيّوا على صلاة المغرب يا شلة، الله يتقبل منا ومنكم ويعطيكم العافية! ✨",
+    ),
+    "Isha": (
+        "العشاء",
+        "🌙 **أذّن العشاء في حائل ({time})**\n"
+        "قوموا لصلاة العشاء والله يكتب لنا ولكم الأجر والقبول! 🤍",
+    ),
+}
 
 # ==========================================
 # 2. تصميم الرتب المزخرفة للشلة + طرمبة
@@ -112,7 +136,7 @@ CHANNEL_WELCOME_MESSAGES = {
     ),
     "🕌・الأذان": (
         "🕌 **تنبيهات الأذان — توقيت حائل**\n"
-        "هنا ينزل التنبيه التلقائي عند دخول وقت **أذان الفجر** و**أذان المغرب** بتوقيت مدينة حائل."
+        "هنا ينزل التنبيه التلقائي عند دخول وقت **كل الصلوات الخمس (الفجر، الظهر، العصر، المغرب، العشاء)** بتوقيت مدينة حائل."
     ),
 }
 
@@ -150,9 +174,9 @@ class TurmbahBot(commands.Bot):
 bot = TurmbahBot()
 
 # ==========================================
-# 5. دوال مواقيت الصلاة والأذكار (توقيت حائل)
+# 5. دوال مواقيت الصلاة والأذكار (توقيت حائل — كل الصلوات)
 # ==========================================
-def fetch_hail_fajr_maghrib(date_str: str) -> tuple[str | None, str | None]:
+def fetch_hail_all_prayers(date_str: str) -> Dict[str, str]:
     url = (
         f"https://api.aladhan.com/v1/timingsByCity/{date_str}"
         "?city=Hail&country=Saudi%20Arabia&method=4"
@@ -161,12 +185,15 @@ def fetch_hail_fajr_maghrib(date_str: str) -> tuple[str | None, str | None]:
         with urllib.request.urlopen(url, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         timings = data.get("data", {}).get("timings", {})
-        fajr = (timings.get("Fajr") or "")[:5]
-        maghrib = (timings.get("Maghrib") or "")[:5]
-        return fajr or None, maghrib or None
+        result: Dict[str, str] = {}
+        for key in PRAYER_MESSAGES:
+            hm = (timings.get(key) or "")[:5]
+            if hm:
+                result[key] = hm
+        return result
     except Exception as exc:
         print(f"Prayer API Error: {exc}")
-        return None, None
+        return {}
 
 
 async def broadcast_to_channel_name(bot_instance: commands.Bot, channel_name: str, content: str):
@@ -189,25 +216,17 @@ async def prayer_watcher_loop(bot_instance: commands.Bot):
         current_hm = now.strftime("%H:%M")
 
         sent_today = {(d, p) for (d, p) in sent_today if d == date_key}
-        fajr_hm, maghrib_hm = await asyncio.to_thread(fetch_hail_fajr_maghrib, date_key)
+        timings_map = await asyncio.to_thread(fetch_hail_all_prayers, date_key)
 
-        if fajr_hm and current_hm == fajr_hm and (date_key, "Fajr") not in sent_today:
-            sent_today.add((date_key, "Fajr"))
-            await broadcast_to_channel_name(
-                bot_instance,
-                PRAYER_ANNOUNCE_CHANNEL,
-                f"🌅 **أذّن الفجر في حائل ({fajr_hm})**\n"
-                "هدّوا السوالف وشدّوا حيلكم للصلاة، تقبّل الله منا ومنكم يا شباب! 🤍",
-            )
-
-        if maghrib_hm and current_hm == maghrib_hm and (date_key, "Maghrib") not in sent_today:
-            sent_today.add((date_key, "Maghrib"))
-            await broadcast_to_channel_name(
-                bot_instance,
-                PRAYER_ANNOUNCE_CHANNEL,
-                f"🌇 **أذّن المغرب في حائل ({maghrib_hm})**\n"
-                "حيّوا على الصلاة يا شلة، الله يتقبل منا ومنكم ويعطيكم العافية! ✨",
-            )
+        for prayer_key, prayer_hm in timings_map.items():
+            if current_hm == prayer_hm and (date_key, prayer_key) not in sent_today:
+                sent_today.add((date_key, prayer_key))
+                _, msg_template = PRAYER_MESSAGES[prayer_key]
+                await broadcast_to_channel_name(
+                    bot_instance,
+                    PRAYER_ANNOUNCE_CHANNEL,
+                    msg_template.format(time=prayer_hm),
+                )
 
         await asyncio.sleep(30)
 
@@ -371,14 +390,54 @@ async def setup_guild_environment(
     return "\n".join(report_lines)
 
 # ==========================================
-# 7. دالة توليد رد الذكاء الاصطناعي مع تبديل تلقائي للموديلات
+# 7. دالة توليد رد الذكاء الاصطناعي مع اكتشاف الموديلات المتاحة تلقائياً
 # ==========================================
+def discover_available_models() -> List[str]:
+    global _CACHED_AVAILABLE_MODELS
+    if _CACHED_AVAILABLE_MODELS:
+        return _CACHED_AVAILABLE_MODELS
+
+    if not ai_client:
+        return []
+
+    found: List[str] = []
+    try:
+        for m in ai_client.models.list():
+            raw_name = (getattr(m, "name", "") or "").strip()
+            clean_name = raw_name.replace("models/", "")
+            supported = getattr(m, "supported_actions", None) or getattr(m, "supported_generation_methods", None) or []
+            supported_str = " ".join(str(x).lower() for x in supported)
+            if not supported_str or "generate" in supported_str:
+                if clean_name and "gemini" in clean_name.lower() and "embedding" not in clean_name.lower():
+                    found.append(clean_name)
+    except Exception as exc:
+        print(f"Models list error: {exc}")
+
+    def rank_model(name: str) -> tuple[int, str]:
+        lower = name.lower()
+        if "flash" in lower and "lite" not in lower:
+            return (0, name)
+        if "flash" in lower:
+            return (1, name)
+        return (2, name)
+
+    found = sorted(set(found), key=rank_model)
+    _CACHED_AVAILABLE_MODELS = found
+    print(f"ℹ️ الموديلات المتاحة للمفتاح: {found}")
+    return found
+
+
 def generate_ai_reply_sync(prompt_payload: str) -> tuple[str | None, str | None]:
+    global _CACHED_AVAILABLE_MODELS
     if not ai_client:
         return None, "مفتاح GEMINI_API_KEY غير مضاف أو فارغ."
 
-    last_error = "خطأ غير معروف"
-    for model_name in GEMINI_MODELS_FALLBACK:
+    candidate_models = discover_available_models()
+    if not candidate_models:
+        candidate_models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
+
+    last_error = "تعذر الحصول على رد من أي موديل متاح."
+    for model_name in candidate_models:
         try:
             response = ai_client.models.generate_content(
                 model=model_name,
@@ -391,18 +450,18 @@ def generate_ai_reply_sync(prompt_payload: str) -> tuple[str | None, str | None]
         except Exception as exc:
             last_error = f"{model_name}: {exc}"
             print(f"AI Model Error ({model_name}): {exc}")
+            if "404" in str(exc).lower() or "not_found" in str(exc).lower():
+                _CACHED_AVAILABLE_MODELS = [m for m in _CACHED_AVAILABLE_MODELS if m != model_name]
 
     return None, last_error
 
 
 def format_friendly_ai_error(raw_error: str) -> str:
     lowered = raw_error.lower()
-    if "غير مضاف" in raw_error or "api_key" in lowered or "401" in lowered or "invalid" in lowered:
-        return "⚠️ مشكلة في مفتاح **GEMINI_API_KEY** (تأكد أنه مضاف وصحيح بدون مسافات)."
+    if "غير مضاف" in raw_error or "api_key" in lowered or "401" in lowered or "invalid" in lowered or "expired" in lowered:
+        return "⚠️ مشكلة في مفتاح **GEMINI_API_KEY** (تأكد أنه مضاف وصحيح وغير منتهي)."
     if "429" in lowered or "quota" in lowered or "resource_exhausted" in lowered:
         return "⚠️ وصلنا للحد المسموح من طلبات Gemini حالياً (Quota/Rate Limit)، جرب بعد شوي."
-    if "404" in lowered or "not_found" in lowered:
-        return "⚠️ الموديل غير متاح على المفتاح الحالي، جربنا عدة موديلات وما ضبط."
     return f"⚠️ تعذر الاتصال بالذكاء الاصطناعي حالياً: `{raw_error[:180]}`"
 
 # ==========================================
