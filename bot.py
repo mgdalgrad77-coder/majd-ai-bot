@@ -1,12 +1,16 @@
 import asyncio
+from datetime import datetime
 import json
 import os
+import random
 import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from zoneinfo import ZoneInfo
 
 import discord
 from discord import app_commands
@@ -15,9 +19,50 @@ DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
 FREE_AI_API_KEY = os.getenv("FREE_AI_API_KEY", "").strip()
 CUSTOM_FREE_MODEL = os.getenv("FREE_AI_MODEL", "").strip()
 
+PRAYER_CHANNEL_ID = os.getenv("PRAYER_CHANNEL_ID", "").strip()
+PRAYER_CITY = os.getenv("PRAYER_CITY", "Az Zibarah").strip()
+PRAYER_COUNTRY = os.getenv("PRAYER_COUNTRY", "Saudi Arabia").strip()
+PRAYER_TIMEZONE = os.getenv("PRAYER_TIMEZONE", "Asia/Riyadh").strip()
+ADHKAR_INTERVAL_SECONDS = int(os.getenv("ADHKAR_INTERVAL_SECONDS", "7200"))
+
 FREE_AI_MODELS = [m for m in [CUSTOM_FREE_MODEL, "openrouter/free"] if m]
 
 TRIGGER_WORDS = ("طرمبه", "طرمبة")
+
+PRAYER_NAMES_AR = {
+    "Fajr": "الفجر",
+    "Dhuhr": "الظهر",
+    "Asr": "العصر",
+    "Maghrib": "المغرب",
+    "Isha": "العشاء",
+}
+
+POST_PRAYER_ADHKAR = (
+    "أستغفر الله العظيم الذي لا إله إلا هو الحي القيوم وأتوب إليه، اللهم أنت السلام ومنك السلام تباركت يا ذا الجلال والإكرام.",
+    "لا إله إلا الله وحده لا شريك له، له الملك وله الحمد وهو على كل شيء قدير، اللهم لا مانع لما أعطيت ولا معطي لما منعت ولا ينفع ذا الجد منك الجد.",
+    "سبحان الله (33 مرة)، والحمد لله (33 مرة)، والله أكبر (33 مرة)، ولا إله إلا الله وحده لا شريك له، له الملك وله الحمد وهو على كل شيء قدير.",
+)
+
+FAJR_MORNING_ADHKAR = (
+    "أذكار الفجر والصباح: أصبحنا وأصبح الملك لله، والحمد لله، لا إله إلا الله وحده لا شريك له، له الملك وله الحمد وهو على كل شيء قدير.",
+    "من أذكار الصباح: اللهم بك أصبحنا، وبك أمسينا، وبك نحيا، وبك نموت، وإليك النشور. اللهم إني أسألك خير هذا اليوم فتحه ونصره ونوره وبركته وهداه.",
+    "ذكر الفجر: سبحان الله وبحمده عدد خلقه، ورضا نفسه، وزنة عرشه، ومداد كلماته.",
+)
+
+FRIDAY_ADHKAR_LIST = (
+    "أذكار يوم الجمعة: أكثروا من الصلاة والسلام على نبينا محمد ﷺ، اللهم صلِّ وسلم على نبينا محمد وعلى آله وصحبه أجمعين.",
+    "ذكر يوم الجمعة: اللهم اغفر لنا وارحمنا واجعل يوم الجمعة نوراً وهداية وطمأنينة لنا ولأهلنا وشلتنا.",
+    "من سنن وأذكار الجمعة: قراءة سورة الكهف، والإكثار من الدعاء والصلاة على النبي ﷺ، وعسى ساعة الإجابة توافق دعواتكم.",
+)
+
+ADHKAR_LIST = (
+    "سبحان الله وبحمده، سبحان الله العظيم.",
+    "أستغفر الله العظيم وأتوب إليه.",
+    "لا إله إلا الله وحده لا شريك له، له الملك وله الحمد وهو على كل شيء قدير.",
+    "اللهم صلِّ وسلم على نبينا محمد.",
+    "لا حول ولا قوة إلا بالله العلي العظيم.",
+    "سبحان الله، والحمد لله، ولا إله إلا الله، والله أكبر.",
+)
 
 SYSTEM_PROMPT = (
     "أنت 'طرمبة'، بوت شلة سعودي خفيف دم وفاهم في ديسكورد. "
@@ -28,6 +73,8 @@ SYSTEM_PROMPT = (
 )
 
 PROCESSED_IDS: dict[int, float] = {}
+ANNOUNCED_PRAYERS: set[str] = set()
+ANNOUNCED_FRIDAY_TASKS: set[str] = set()
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -104,7 +151,6 @@ def is_junk_line(line: str) -> bool:
     if ascii_letters > 12 or (ascii_letters > 0 and ascii_letters >= arabic_letters):
         return True
 
-    # تجاهل الأسطر التي تبدو كمسودات مقتبسة داخل علامات تنصيص متداخلة
     if s.startswith('"') and s.endswith('"') and len(s) > 110:
         return True
 
@@ -123,7 +169,6 @@ def sanitize_saudi_reply(text: str) -> str:
         cleaned_line = re.sub(r"^[\-\*•\d\.\)\s]+", "", line.strip()).strip()
         if is_junk_line(cleaned_line):
             continue
-        # إزالة علامات التنصيص الزائدة حول الجمل القصيرة
         cleaned_line = re.sub(r'^["“”]+|["“”]+$', "", cleaned_line).strip()
         if cleaned_line and cleaned_line not in good_lines:
             good_lines.append(cleaned_line)
@@ -131,7 +176,6 @@ def sanitize_saudi_reply(text: str) -> str:
     if not good_lines:
         return ""
 
-    # نأخذ أفضل سطر أو سطرين فقط لتجنب الثرثرة أو التكرار
     final_reply = " ".join(good_lines[:2]).strip()
     final_reply = re.sub(r"\s{2,}", " ", final_reply).strip()
     return final_reply
@@ -144,7 +188,6 @@ def extract_content_only(data: dict) -> str:
     first = choices[0] or {}
     msg = first.get("message") or {}
 
-    # نقرأ content فقط ولا نلتفت لـ reasoning حتى لا تتسرب الأفكار
     content = msg.get("content")
     if isinstance(content, str) and content.strip():
         return sanitize_saudi_reply(content)
@@ -236,6 +279,69 @@ def generate_ai_reply_sync(user_prompt: str, author_name: str) -> tuple[str | No
     return None, f"⚠️ تعذر الاتصال بالذكاء الاصطناعي حالياً: {last_err}"
 
 
+def fetch_prayer_timings_sync(now_local: datetime) -> dict[str, str] | None:
+    date_str = now_local.strftime("%d-%m-%Y")
+    query = urllib.parse.urlencode(
+        {
+            "city": PRAYER_CITY,
+            "country": PRAYER_COUNTRY,
+            "method": 4,
+        }
+    )
+    url = f"https://api.aladhan.com/v1/timingsByCity/{date_str}?{query}"
+    req = urllib.request.Request(url, headers={"User-Agent": "TurmbahBot/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        timings = ((data.get("data") or {}).get("timings")) or {}
+        cleaned: dict[str, str] = {}
+        for key in PRAYER_NAMES_AR:
+            raw_val = str(timings.get(key) or "").strip()
+            match = re.search(r"(\d{1,2}:\d{2})", raw_val)
+            if match:
+                hh, mm = match.group(1).split(":")
+                cleaned[key] = f"{int(hh):02d}:{int(mm):02d}"
+        return cleaned if cleaned else None
+    except Exception as exc:
+        print(f"Prayer timings fetch error: {exc}")
+        return None
+
+
+def fetch_surah_kahf_chunks_sync() -> list[str]:
+    # سورة الكهف رقم 18 في المصحف الشريف، نجلب نصها العثماني/الإملائي ونقسمه لأجزاء مناسبة لديسكورد
+    url = "https://api.alquran.cloud/v1/surah/18/quran-uthmani"
+    req = urllib.request.Request(url, headers={"User-Agent": "TurmbahBot/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        ayahs = ((data.get("data") or {}).get("ayahs")) or []
+        if not ayahs:
+            return []
+
+        header = "📖 **سورة الكهف كاملة** (تقبل الله منا ومنكم):\n\n"
+        chunks: list[str] = []
+        current = header
+
+        for ayah in ayahs:
+            num = ayah.get("numberInSurah")
+            txt = str(ayah.get("text") or "").strip()
+            if not txt:
+                continue
+            verse_line = f"{txt} ﴿{num}﴾ "
+            if len(current) + len(verse_line) > 1900:
+                chunks.append(current.strip())
+                current = f"📖 **تابع سورة الكهف:**\n\n{verse_line}"
+            else:
+                current += verse_line
+
+        if current.strip():
+            chunks.append(current.strip())
+        return chunks
+    except Exception as exc:
+        print(f"Surah Kahf fetch error: {exc}")
+        return []
+
+
 intents = discord.Intents.default()
 intents.message_content = True
 intents.guilds = True
@@ -251,6 +357,115 @@ async def send_clean_response(channel: discord.abc.Messageable, text: str):
     chunks = [text[i : i + 1950] for i in range(0, len(text), 1950)]
     for chunk in chunks:
         await channel.send(chunk)
+
+
+def get_target_prayer_channels() -> list[discord.TextChannel]:
+    channels: list[discord.TextChannel] = []
+    if PRAYER_CHANNEL_ID.isdigit():
+        ch = client.get_channel(int(PRAYER_CHANNEL_ID))
+        if isinstance(ch, discord.TextChannel):
+            return [ch]
+
+    for guild in client.guilds:
+        me = guild.me
+        for ch in guild.text_channels:
+            if me and ch.permissions_for(me).send_messages:
+                channels.append(ch)
+                break
+    return channels
+
+
+async def send_to_targets(messages_list: list[str], delay_between: float = 0.0):
+    targets = get_target_prayer_channels()
+    for ch in targets:
+        for msg in messages_list:
+            try:
+                await ch.send(msg)
+                if delay_between > 0:
+                    await asyncio.sleep(delay_between)
+            except Exception as send_exc:
+                print(f"Failed to send message in #{ch.name}: {send_exc}")
+
+
+async def prayer_notifier_loop():
+    await client.wait_until_ready()
+    tz = ZoneInfo(PRAYER_TIMEZONE)
+    cached_date = ""
+    cached_timings: dict[str, str] = {}
+
+    while not client.is_closed():
+        try:
+            now_local = datetime.now(tz)
+            today_key = now_local.strftime("%Y-%m-%d")
+            current_hhmm = now_local.strftime("%H:%M")
+
+            old_keys = [k for k in ANNOUNCED_PRAYERS if not k.startswith(today_key)]
+            for k in old_keys:
+                ANNOUNCED_PRAYERS.discard(k)
+
+            old_friday_keys = [k for k in ANNOUNCED_FRIDAY_TASKS if not k.startswith(today_key)]
+            for k in old_friday_keys:
+                ANNOUNCED_FRIDAY_TASKS.discard(k)
+
+            if cached_date != today_key or not cached_timings:
+                fetched = await asyncio.to_thread(fetch_prayer_timings_sync, now_local)
+                if fetched:
+                    cached_timings = fetched
+                    cached_date = today_key
+
+            # تنبيه الأذان + أذكار بعد كل صلاة + أذكار الفجر عند الفجر
+            for prayer_key, prayer_ar in PRAYER_NAMES_AR.items():
+                prayer_time = cached_timings.get(prayer_key)
+                event_id = f"{today_key}:{prayer_key}"
+                if prayer_time and current_hhmm >= prayer_time and event_id not in ANNOUNCED_PRAYERS:
+                    ANNOUNCED_PRAYERS.add(event_id)
+                    adhan_msg = (
+                        f"🕌 حيّ على الصلاة، أذّن **{prayer_ar}** الآن في {PRAYER_CITY}.\n"
+                        f"سكّروا اللعب ووقفوا القيم، الصلاة أولى يا شباب، تقبل الله منا ومنكم."
+                    )
+                    after_prayer_dhikr = random.choice(POST_PRAYER_ADHKAR)
+                    batch = [adhan_msg, f"📿 **أذكار بعد صلاة {prayer_ar}:** {after_prayer_dhikr}"]
+
+                    if prayer_key == "Fajr":
+                        fajr_dhikr = random.choice(FAJR_MORNING_ADHKAR)
+                        batch.append(f"🌅 **أذكار الفجر:** {fajr_dhikr}")
+
+                    await send_to_targets(batch, delay_between=1.0)
+
+            # مهام يوم الجمعة (أذكار الجمعة + سورة الكهف كاملة)
+            if now_local.weekday() == 4:  # الجمعة
+                friday_adhkar_id = f"{today_key}:friday_adhkar"
+                if friday_adhkar_id not in ANNOUNCED_FRIDAY_TASKS:
+                    ANNOUNCED_FRIDAY_TASKS.add(friday_adhkar_id)
+                    f_dhikr = random.choice(FRIDAY_ADHKAR_LIST)
+                    await send_to_targets([f"🕌 **أذكار الجمعة:** {f_dhikr}"])
+
+                kahf_id = f"{today_key}:surah_kahf"
+                if kahf_id not in ANNOUNCED_FRIDAY_TASKS:
+                    kahf_chunks = await asyncio.to_thread(fetch_surah_kahf_chunks_sync)
+                    if kahf_chunks:
+                        ANNOUNCED_FRIDAY_TASKS.add(kahf_id)
+                        await send_to_targets(kahf_chunks, delay_between=1.5)
+        except Exception as loop_exc:
+            print(f"Prayer loop error: {loop_exc}")
+
+        await asyncio.sleep(30)
+
+
+async def adhkar_loop():
+    await client.wait_until_ready()
+    interval = max(300, ADHKAR_INTERVAL_SECONDS)
+    last_dhikr = ""
+
+    while not client.is_closed():
+        await asyncio.sleep(interval)
+        try:
+            candidates = [d for d in ADHKAR_LIST if d != last_dhikr] or list(ADHKAR_LIST)
+            chosen = random.choice(candidates)
+            last_dhikr = chosen
+            await send_to_targets([f"📿 **ذكر الشلة:** {chosen}"])
+        except Exception as exc:
+            print(f"Adhkar loop error: {exc}")
 
 
 def has_admin_or_perm(member: discord.abc.User, perm_name: str) -> bool:
@@ -611,6 +826,12 @@ async def remove_role_command(interaction: discord.Interaction, member: discord.
 
 @client.event
 async def on_ready():
+    if not getattr(client, "_prayer_task_started", False):
+        client._prayer_task_started = True
+        client.loop.create_task(prayer_notifier_loop())
+    if not getattr(client, "_adhkar_task_started", False):
+        client._adhkar_task_started = True
+        client.loop.create_task(adhkar_loop())
     try:
         await tree.sync()
     except Exception as exc:
