@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 import random
@@ -8,13 +9,14 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from zoneinfo import ZoneInfo
 
 import discord
 from discord import app_commands
 
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
+FREE_AI_API_KEY = os.getenv("FREE_AI_API_KEY", "").strip()
+CUSTOM_FREE_MODEL = os.getenv("FREE_AI_MODEL", "").strip()
 
 PRAYER_CHANNEL_ID = os.getenv("PRAYER_CHANNEL_ID", "").strip()
 PRAYER_CITY = os.getenv("PRAYER_CITY", "Az Zibarah").strip()
@@ -40,7 +42,7 @@ SAUDI_QUICK_FALLBACKS = (
 
 SAUDI_JOKES_AND_BANTER = (
     "مرة واحد بخيل اشترى لعياله آيس كريم، لحسه ووزع عليهم الأعواد 😂",
-    "ليش الكتاب دايم حزين؟ لأن فيه أوراق كثيرة مقطّعة... لا أمزح، لأن قصته تضيّق الصدر 😂",
+    "أستاذ رياضيات قال للطلاب: المسألة سهلة جداً بس تحتاج شوية تركيز... ومن بعدها نص الفصل دخل في غيبوبة حسابية 😂",
     "وش يقول الجدار للجدار؟ نلتقي عند الزاوية 😎",
     "عشان تضحك من قلب: أنا أكثر واحد يشتغل في السيرفر ولا أحد يعطيني راتب، حتى البسكويت يجي بالقطارة 😂",
 )
@@ -51,6 +53,8 @@ SAUDI_STORIES = (
 )
 
 LAST_FALLBACK_REPLY = ""
+CACHED_FREE_MODELS: list[str] = []
+CACHED_MODELS_TS: float = 0.0
 
 PRAYER_NAMES_AR = {
     "Fajr": "الفجر",
@@ -114,9 +118,12 @@ class HealthHandler(BaseHTTPRequestHandler):
 
 
 def run_health_server():
-    port = int(os.getenv("PORT", "10000"))
-    server = HTTPServer(("0.0.0.0", port), HealthHandler)
-    server.serve_forever()
+    try:
+        port = int(os.getenv("PORT", "10000"))
+        server = HTTPServer(("0.0.0.0", port), HealthHandler)
+        server.serve_forever()
+    except Exception as exc:
+        print(f"Health server warning: {exc}")
 
 
 def is_duplicate_message(message_id: int) -> bool:
@@ -138,6 +145,15 @@ def is_duplicate_message(message_id: int) -> bool:
         return True
     except Exception:
         return False
+
+
+def is_bot_mentioned(message: discord.Message, raw_text: str) -> bool:
+    if not client.user:
+        return False
+    if client.user in message.mentions:
+        return True
+    uid = client.user.id
+    return bool(re.search(rf"<@!?{uid}>", raw_text))
 
 
 def try_safe_math_reply(prompt: str) -> str | None:
@@ -170,6 +186,10 @@ def try_safe_math_reply(prompt: str) -> str | None:
 def sanitize_saudi_reply(text: str) -> str:
     raw = (text or "").strip()
     if not raw:
+        return ""
+
+    low = raw.lower()
+    if "<html" in low or "<!doctype" in low or "<script" in low:
         return ""
 
     raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL | re.IGNORECASE).strip()
@@ -214,50 +234,78 @@ def pick_smart_fallback(user_prompt: str) -> str:
     return chosen
 
 
-def call_pollinations_post_sync(user_prompt: str, author_name: str) -> str:
-    url = "https://text.pollinations.ai/"
-    payload = {
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": f"العضو ({author_name}) يقول: {user_prompt}"},
-        ],
-        "model": "openai",
-        "seed": random.randint(1, 999999),
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "User-Agent": "TurmbahBot/1.0",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=8) as resp:
-        raw_body = resp.read().decode("utf-8", errors="ignore").strip()
+def get_free_models_sync() -> list[str]:
+    global CACHED_FREE_MODELS, CACHED_MODELS_TS
+    now = time.time()
+    if CACHED_FREE_MODELS and (now - CACHED_MODELS_TS) < 1800:
+        return CACHED_FREE_MODELS
 
-    if raw_body.startswith("{"):
+    models: list[str] = []
+    if CUSTOM_FREE_MODEL:
+        models.append(CUSTOM_FREE_MODEL)
+
+    try:
+        req = urllib.request.Request(
+            "https://openrouter.ai/api/v1/models",
+            headers={"User-Agent": "TurmbahBot/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        for item in data.get("data") or []:
+            mid = str(item.get("id") or "").strip()
+            if mid.endswith(":free") and mid not in models:
+                models.append(mid)
+                if len(models) >= 2:
+                    break
+    except Exception:
+        pass
+
+    if "openrouter/free" not in models:
+        models.append("openrouter/free")
+
+    CACHED_FREE_MODELS = models
+    CACHED_MODELS_TS = now
+    return models
+
+
+def call_openrouter_sync(user_prompt: str, author_name: str) -> str:
+    if not FREE_AI_API_KEY:
+        return ""
+    for model_name in get_free_models_sync():
+        payload = {
+            "model": model_name,
+            "temperature": 0.8,
+            "max_tokens": 500,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": f"العضو ({author_name}) يقول: {user_prompt}"},
+            ],
+        }
+        req = urllib.request.Request(
+            "https://openrouter.ai/api/v1/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {FREE_AI_API_KEY}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "https://majd-ai-bot-2.onrender.com",
+                "X-Title": "Turmbah Bot",
+                "User-Agent": "TurmbahBot/1.0",
+            },
+            method="POST",
+        )
         try:
-            parsed = json.loads(raw_body)
-            choices = parsed.get("choices") or []
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            choices = data.get("choices") or []
             if choices and isinstance(choices[0], dict):
                 msg = choices[0].get("message") or {}
-                if isinstance(msg.get("content"), str):
-                    return sanitize_saudi_reply(msg["content"])
+                if isinstance(msg.get("content"), str) and msg["content"].strip():
+                    cleaned = sanitize_saudi_reply(msg["content"])
+                    if cleaned:
+                        return cleaned
         except Exception:
-            pass
-
-    return sanitize_saudi_reply(raw_body)
-
-
-def call_pollinations_get_sync(user_prompt: str, author_name: str) -> str:
-    prompt_q = urllib.parse.quote(f"{user_prompt} (رد بلهجة سعودية قصيرة وعفوية بدون مقدمات)")
-    sys_q = urllib.parse.quote(SYSTEM_PROMPT)
-    url = f"https://text.pollinations.ai/{prompt_q}?system={sys_q}&model=openai"
-    req = urllib.request.Request(url, headers={"User-Agent": "TurmbahBot/1.0"})
-    with urllib.request.urlopen(req, timeout=8) as resp:
-        raw_body = resp.read().decode("utf-8", errors="ignore").strip()
-    return sanitize_saudi_reply(raw_body)
+            continue
+    return ""
 
 
 def generate_ai_reply_sync(user_prompt: str, author_name: str) -> str:
@@ -265,13 +313,12 @@ def generate_ai_reply_sync(user_prompt: str, author_name: str) -> str:
     if math_ans:
         return math_ans
 
-    for fn in (call_pollinations_post_sync, call_pollinations_get_sync):
-        try:
-            reply = fn(user_prompt, author_name)
-            if reply and "pollinations" not in reply.lower() and "404" not in reply:
-                return reply
-        except Exception as exc:
-            print(f"AI provider error ({fn.__name__}): {exc}")
+    try:
+        reply = call_openrouter_sync(user_prompt, author_name)
+        if reply:
+            return reply
+    except Exception as exc:
+        print(f"AI error: {exc}")
 
     return pick_smart_fallback(user_prompt)
 
@@ -1005,48 +1052,60 @@ async def on_ready():
 
 @client.event
 async def on_message(message: discord.Message):
-    if message.author.bot:
-        return
+    try:
+        if message.author.bot:
+            return
 
-    raw_text = (message.content or "").strip()
-    if not raw_text:
-        return
+        raw_text = (message.content or "").strip()
+        if not raw_text:
+            return
 
-    is_mentioned = client.user in message.mentions if client.user else False
-    has_trigger = any(word in raw_text for word in TRIGGER_WORDS)
+        mentioned = is_bot_mentioned(message, raw_text)
+        has_trigger = any(word in raw_text for word in TRIGGER_WORDS)
 
-    if not is_mentioned and not has_trigger:
-        return
+        if not mentioned and not has_trigger:
+            return
 
-    if is_duplicate_message(message.id):
-        return
+        if is_duplicate_message(message.id):
+            return
 
-    if await handle_pin_request(message, raw_text):
-        return
+        if await handle_pin_request(message, raw_text):
+            return
 
-    if await handle_channel_actions(message, raw_text):
-        return
+        if await handle_channel_actions(message, raw_text):
+            return
 
-    if await handle_role_actions(message, raw_text):
-        return
+        if await handle_role_actions(message, raw_text):
+            return
 
-    clean_prompt = raw_text
-    if client.user:
-        clean_prompt = clean_prompt.replace(f"<@{client.user.id}>", "").replace(f"<@!{client.user.id}>", "")
-    for word in TRIGGER_WORDS:
-        clean_prompt = clean_prompt.replace(word, "")
-    clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا نكتة أو سالفة حلوة على الطاير."
+        clean_prompt = raw_text
+        if client.user:
+            clean_prompt = re.sub(rf"<@!?{client.user.id}>", "", clean_prompt)
+        for word in TRIGGER_WORDS:
+            clean_prompt = clean_prompt.replace(word, "")
+        clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا نكتة أو سالفة حلوة على الطاير."
 
-    async with message.channel.typing():
         final_text = await asyncio.to_thread(
             generate_ai_reply_sync, clean_prompt, message.author.display_name
         )
 
-    await send_clean_response(message.channel, final_text)
+        await send_clean_response(message.channel, final_text)
+    except Exception as exc:
+        print(f"on_message error: {exc}")
+        try:
+            await message.channel.send(pick_smart_fallback(getattr(message, "content", "") or ""))
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
     if not DISCORD_TOKEN:
         raise RuntimeError("DISCORD_TOKEN is missing in Render environment variables.")
     threading.Thread(target=run_health_server, daemon=True).start()
-    client.run(DISCORD_TOKEN)
+    while True:
+        try:
+            client.run(DISCORD_TOKEN)
+            break
+        except Exception as exc:
+            print(f"Client run error, retrying in 5s: {exc}")
+            time.sleep(5)
