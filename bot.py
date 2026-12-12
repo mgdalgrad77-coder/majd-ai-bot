@@ -191,7 +191,7 @@ async def prayer_watcher_loop(bot_instance: commands.Bot):
                 bot_instance,
                 PRAYER_ANNOUNCE_CHANNEL,
                 f"🌅 **أذّن الفجر في حائل ({fajr_hm})**\n"
-                "لك هدّوا السوالف وشدّوا حيلكم للصلاة، تقبّل الله منا ومنكم يا شباب! 🤍",
+                "هدّوا السوالف وشدّوا حيلكم للصلاة، تقبّل الله منا ومنكم يا شباب! 🤍",
             )
 
         if maghrib_hm and current_hm == maghrib_hm and (date_key, "Maghrib") not in sent_today:
@@ -357,7 +357,7 @@ async def setup_guild_environment(
                 except Exception as exc:
                     report_lines.append(f"❌ فشل إنشاء روم صوتي {vc_name}: {exc}")
 
-    report_lines.append("✅ اكتمل بناء الهيكل الجديد مع الإيموجيات دون مسح أي رومات!")
+    report_lines.append("✅ اكتمل بناء الهيكل الجديد دون مسح أي رومات!")
     return "\n".join(report_lines)
 
 # ==========================================
@@ -382,7 +382,7 @@ async def on_message(message: discord.Message):
 
     if is_mentioned or is_ai_channel or has_trigger_word:
         if not ai_client:
-            await message.reply("مفتاح الذكاء الاصطناعي (`GEMINI_API_KEY`) مو مضاف بالاستضافة يا زلمة!")
+            await message.reply("مفتاح الذكاء الاصطناعي (`GEMINI_API_KEY`) مو مضاف بالاستضافة يا طويل العمر!")
             return
 
         clean_prompt = message.content.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "").strip()
@@ -394,20 +394,19 @@ async def on_message(message: discord.Message):
                 system_instruction = (
                     "أنت 'طرمبة'، بوت الذكاء الاصطناعي الخاص بسيرفر ديسكورد لشلة أصدقاء "
                     "(قائد السيرفر، محمد، أحمد، عبد الرحمن، خالد، علي). "
-                    "تكلم بلهجة درعاوية عفوية وطبيعية جداً (لهجة حوران ودرعا: مثل 'شو بدك يا زلمة'، 'لك هدّي شوي'، 'هالوقت طرمبة فاضي إلك؟'، 'مزح بمزح يا غالي')، "
-                    "خلك مرح ومضحك وتميل للمزح والتنكيت، وعصبيتك خفيفة جداً وعلى ضحك واستعباط مو جد بدون أي تجريح أو قسوة. "
-                    "دايم جاوب أو عطهم فكرة مفيدة وممتعة في النهاية، وخل ردودك قصيرة، خفيفة، وتضحك."
+                    "تكلم بلهجة سعودية طبيعية وخفيفة وبدون مبالغة، خلك مرح وتميل للمزح الخفيف وعصبيتك على مزح واستعباط بدون أي تجريح أو قسوة. "
+                    "جاوب أو عطهم فكرة مفيدة وممتعة في النهاية، وخل ردودك قصيرة وخفيفة."
                 )
                 response = await asyncio.to_thread(
                     ai_client.models.generate_content,
                     model="gemini-2.5-flash",
                     contents=f"{system_instruction}\n\nرسالة {message.author.display_name}: {clean_prompt}",
                 )
-                reply_text = response.text or "سمّ، شو بدك؟"
+                reply_text = response.text or "سمّ، آمري؟"
                 for i in range(0, len(reply_text), 1900):
                     await message.reply(reply_text[i:i + 1900])
             except Exception as e:
-                await message.reply("علّق السستم شوي يا شباب، جربوا كمان مرة! 😅")
+                await message.reply("علّق السستم شوي يا شباب، جربوا مرة ثانية! 😅")
                 print(f"AI Error: {e}")
 
     await bot.process_commands(message)
@@ -459,7 +458,7 @@ MAFIA_ROLES_POOL = [
 @bot.tree.command(name="مافيا", description="يبدأ لعبة مافيا للشلة ويرسل الأدوار سراً في الخاص")
 async def mafia_command(interaction: discord.Interaction):
     if not interaction.guild:
-        await interaction.response.send_message("❌ هذا الأمر يشتغل جوا السيرفر بس يا زلمة!", ephemeral=True)
+        await interaction.response.send_message("❌ هذا الأمر يشتغل جوا السيرفر بس!", ephemeral=True)
         return
 
     human_members = [m for m in interaction.guild.members if not m.bot]
@@ -489,7 +488,7 @@ async def mafia_command(interaction: discord.Interaction):
         try:
             await member.send(
                 f"🎭 **دورك السري في لعبة المافيا ({interaction.guild.name}):**\n"
-                f"**{r_title}**\n{r_desc}\n*(خلي دورك مستور ولا تفضح حالك!)*"
+                f"**{r_title}**\n{r_desc}\n*(خل دورك مستور ولا تفضح نفسك!)*"
             )
             dm_sent += 1
         except discord.Forbidden:
@@ -511,7 +510,7 @@ async def mafia_command(interaction: discord.Interaction):
 @bot.tree.command(name="كراسي", description="يبدأ لعبة الكراسي الموسيقية بين أعضاء الشلة!")
 async def chairs_command(interaction: discord.Interaction):
     if not interaction.guild:
-        await interaction.response.send_message("❌ هذا الأمر يشتغل جوا السيرفر بس يا زلمة!", ephemeral=True)
+        await interaction.response.send_message("❌ هذا الأمر يشتغل جوا السيرفر بس!", ephemeral=True)
         return
 
     players = [m for m in interaction.guild.members if not m.bot]
@@ -528,9 +527,9 @@ async def chairs_command(interaction: discord.Interaction):
     players_mentions = " ، ".join(p.mention for p in players)
 
     await interaction.response.send_message(
-        f"🪑🎶 **بلشت لعبة الكراسي الموسيقية بإشراف طرمبة!**\n"
+        f"🪑🎶 **بدأت لعبة الكراسي الموسيقية بإشراف طرمبة!**\n"
         f"👥 **المشاركون ({len(players)}):** {players_mentions}\n"
-        f"🔊 *الموسيقى شغالة... الكل يلف حول الكراسي ولا حدا يقعد قبل الصفارة!*"
+        f"🔊 *الموسيقى شغالة... الكل يلف حول الكراسي ولا أحد يقعد قبل الصفارة!*"
     )
 
     elim_jokes = [
@@ -561,7 +560,7 @@ async def chairs_command(interaction: discord.Interaction):
             await interaction.channel.send(
                 f"🏆🎉 **النهائي — وقفت الموسيقى عالكرسي الأخير!**\n"
                 f"❌ طلع بالمركز الثاني: {eliminated.mention} — *{joke}*\n"
-                f"👑 **بطل الكراسي الموسيقية:** {winner.mention} — مبروك يا وحش، القهوة اليوم عليك! ☕🔥"
+                f"👑 **بطل الكراسي الموسيقية:** {winner.mention} — مبروك يا بطل، القهوة اليوم عليك! ☕🔥"
             )
 
 # ==========================================
