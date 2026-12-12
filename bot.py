@@ -407,8 +407,8 @@ def generate_ai_reply_sync(prompt_payload: str) -> tuple[str | None, str | None]
         return None, "مفتاح GEMINI_API_KEY غير مضاف أو فارغ."
 
     gen_config = types.GenerateContentConfig(
-        temperature=0.8,
-        max_output_tokens=220,
+        temperature=0.85,
+        max_output_tokens=1000,
     )
 
     last_error = "تعذر الحصول على رد من الموديل."
@@ -479,6 +479,22 @@ def acquire_os_message_lock_sync(message_id: int) -> bool:
     except Exception:
         return True
 
+
+async def already_replied_in_discord(message: discord.Message) -> bool:
+    if not bot.user:
+        return False
+    try:
+        async for recent_msg in message.channel.history(limit=6, after=message):
+            if (
+                recent_msg.author.id == bot.user.id
+                and recent_msg.reference
+                and recent_msg.reference.message_id == message.id
+            ):
+                return True
+    except Exception:
+        pass
+    return False
+
 # ==========================================
 # 8. أحداث البوت (تشغيل + ردود الذكاء الاصطناعي)
 # ==========================================
@@ -504,12 +520,10 @@ async def on_message(message: discord.Message):
 
         async with _MESSAGE_GUARD_LOCK:
             if message.id in _PROCESSED_MESSAGE_IDS or message.id in _IN_FLIGHT_MESSAGE_IDS:
-                print(f"[DUPLICATE_BLOCKED] msg_id={message.id} pid={os.getpid()}", flush=True)
                 return
 
             last_ts = _RECENT_USER_PROMPTS.get(prompt_sig)
             if last_ts is not None and (now_ts - last_ts) < 10.0:
-                print(f"[DUPLICATE_BLOCKED_10S] msg_id={message.id} pid={os.getpid()}", flush=True)
                 return
 
             _IN_FLIGHT_MESSAGE_IDS.add(message.id)
@@ -524,7 +538,9 @@ async def on_message(message: discord.Message):
         try:
             os_claimed = await asyncio.to_thread(acquire_os_message_lock_sync, message.id)
             if not os_claimed:
-                print(f"[DUPLICATE_BLOCKED_OS] msg_id={message.id} pid={os.getpid()}", flush=True)
+                return
+
+            if await already_replied_in_discord(message):
                 return
 
             clean_prompt = message.content
@@ -532,14 +548,18 @@ async def on_message(message: discord.Message):
                 clean_prompt = clean_prompt.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "")
             clean_prompt = clean_prompt.strip()
             if not clean_prompt:
-                clean_prompt = "هلا طرمبة، عطنا تحية للشلة!"
+                clean_prompt = "هلا طرمبة، عطنا سالفة أو رد وافي للشلة!"
 
             system_instruction = (
                 "أنت 'طرمبة'، بوت شلة أصدقاء في ديسكورد. "
-                "رد بلهجة سعودية خفيفة ومرح بدون إطالة، وبرد واحد قصير ومباشر."
+                "سولف بلهجة سعودية عفوية ومرح، وخذ راحتك بالكلام والتفصيل والشرح والسوالف الحلوة "
+                "بدون اختصار مخل، واجمع ردك كامل في رسالة واحدة مرتبة."
             )
             payload = f"{system_instruction}\n\n{message.author.display_name}: {clean_prompt}"
             reply_text, err_reason = await asyncio.to_thread(generate_ai_reply_sync, payload)
+
+            if await already_replied_in_discord(message):
+                return
 
             if reply_text:
                 await message.reply(fit_single_discord_message(reply_text))
