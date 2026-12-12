@@ -16,6 +16,8 @@ import discord
 from discord import app_commands
 
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
+FREE_AI_API_KEY = os.getenv("FREE_AI_API_KEY", "").strip()
+CUSTOM_FREE_MODEL = os.getenv("FREE_AI_MODEL", "").strip()
 
 PRAYER_CHANNEL_ID = os.getenv("PRAYER_CHANNEL_ID", "").strip()
 PRAYER_CITY = os.getenv("PRAYER_CITY", "Az Zibarah").strip()
@@ -52,6 +54,8 @@ SAUDI_STORIES = (
 )
 
 LAST_FALLBACK_REPLY = ""
+CACHED_FREE_MODELS: list[str] = []
+CACHED_MODELS_TS: float = 0.0
 
 PRAYER_NAMES_AR = {
     "Fajr": "الفجر",
@@ -140,6 +144,22 @@ def is_duplicate_message(message_id: int) -> bool:
         return True
     except Exception:
         return False
+
+
+def is_bot_mentioned(message: discord.Message, raw_text: str) -> bool:
+    if not client.user:
+        return False
+    if client.user in message.mentions:
+        return True
+    uid = client.user.id
+    return bool(re.search(rf"<@!?{uid}>", raw_text))
+
+
+def strip_bot_mention(text: str) -> str:
+    if not client.user:
+        return text
+    uid = client.user.id
+    return re.sub(rf"<@!?{uid}>", "", text)
 
 
 def try_safe_math_reply(prompt: str) -> str | None:
@@ -276,12 +296,89 @@ def call_pollinations_get_sync(user_prompt: str, author_name: str) -> str:
     return sanitize_saudi_reply(raw_body)
 
 
+def get_free_models_sync() -> list[str]:
+    global CACHED_FREE_MODELS, CACHED_MODELS_TS
+    now = time.time()
+    if CACHED_FREE_MODELS and (now - CACHED_MODELS_TS) < 1800:
+        return CACHED_FREE_MODELS
+
+    models: list[str] = []
+    if CUSTOM_FREE_MODEL:
+        models.append(CUSTOM_FREE_MODEL)
+
+    try:
+        req = urllib.request.Request(
+            "https://openrouter.ai/api/v1/models",
+            headers={"User-Agent": "TurmbahBot/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        for item in data.get("data") or []:
+            mid = str(item.get("id") or "").strip()
+            if mid.endswith(":free") and mid not in models:
+                models.append(mid)
+                if len(models) >= 4:
+                    break
+    except Exception:
+        pass
+
+    if "openrouter/free" not in models:
+        models.append("openrouter/free")
+
+    CACHED_FREE_MODELS = models
+    CACHED_MODELS_TS = now
+    return models
+
+
+def call_openrouter_fallback_sync(user_prompt: str, author_name: str) -> str:
+    if not FREE_AI_API_KEY:
+        return ""
+    for model_name in get_free_models_sync():
+        payload = {
+            "model": model_name,
+            "temperature": 0.8,
+            "max_tokens": 900,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": f"العضو ({author_name}) يقول: {user_prompt}\n(تكلّم بإسهاب ومرح وعفوية باللهجة السعودية وكثّر الكلام والذبات والسوالف)",
+                },
+            ],
+        }
+        req = urllib.request.Request(
+            "https://openrouter.ai/api/v1/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {FREE_AI_API_KEY}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "https://majd-ai-bot-2.onrender.com",
+                "X-Title": "Turmbah Bot",
+                "User-Agent": "TurmbahBot/1.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=7) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            choices = data.get("choices") or []
+            if choices and isinstance(choices[0], dict):
+                msg = choices[0].get("message") or {}
+                if isinstance(msg.get("content"), str) and msg["content"].strip():
+                    cleaned = sanitize_saudi_reply(msg["content"])
+                    if cleaned:
+                        return cleaned
+        except Exception:
+            continue
+    return ""
+
+
 def generate_ai_reply_sync(user_prompt: str, author_name: str) -> str:
     math_ans = try_safe_math_reply(user_prompt)
     if math_ans:
         return math_ans
 
-    for fn in (call_pollinations_post_sync, call_pollinations_get_sync):
+    for fn in (call_pollinations_post_sync, call_pollinations_get_sync, call_openrouter_fallback_sync):
         try:
             reply = fn(user_prompt, author_name)
             if reply and "pollinations" not in reply.lower() and "404" not in reply:
@@ -1028,10 +1125,10 @@ async def on_message(message: discord.Message):
     if not raw_text:
         return
 
-    is_mentioned = client.user in message.mentions if client.user else False
+    mentioned = is_bot_mentioned(message, raw_text)
     has_trigger = any(word in raw_text for word in TRIGGER_WORDS)
 
-    if not is_mentioned and not has_trigger:
+    if not mentioned and not has_trigger:
         return
 
     if is_duplicate_message(message.id):
@@ -1047,9 +1144,7 @@ async def on_message(message: discord.Message):
         if await handle_role_actions(message, raw_text):
             return
 
-        clean_prompt = raw_text
-        if client.user:
-            clean_prompt = clean_prompt.replace(f"<@{client.user.id}>", "").replace(f"<@!{client.user.id}>", "")
+        clean_prompt = strip_bot_mention(raw_text)
         for word in TRIGGER_WORDS:
             clean_prompt = clean_prompt.replace(word, "")
         clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا سالفة أو نكتة طويلة ومضحكة وكثّر الكلام وسولف معنا."
