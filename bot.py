@@ -4,6 +4,7 @@ import os
 import re
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -12,7 +13,16 @@ from discord import app_commands
 
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
 FREE_AI_API_KEY = os.getenv("FREE_AI_API_KEY", "").strip()
-FREE_AI_MODEL = "meta-llama/llama-3.3-70b-instruct:free"
+
+FREE_AI_MODELS = [
+    "openrouter/free",
+    "meta-llama/llama-3.3-70b-instruct:free",
+    "meta-llama/llama-3.2-3b-instruct:free",
+    "mistralai/mistral-small-3.1-24b-instruct:free",
+    "google/gemma-3-27b-it:free",
+    "qwen/qwen3-coder:free",
+]
+
 TRIGGER_WORDS = ("طرمبه", "طرمبة")
 
 SYSTEM_PROMPT = (
@@ -61,13 +71,10 @@ def is_duplicate_message(message_id: int) -> bool:
         return False
 
 
-def generate_ai_reply_sync(user_prompt: str, author_name: str) -> tuple[str | None, str | None]:
-    if not FREE_AI_API_KEY:
-        return None, "⚠️ تأكد من إضافة مفتاح FREE_AI_API_KEY بشكل صحيح في Render."
-
+def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -> tuple[str | None, str | None]:
     url = "https://openrouter.ai/api/v1/chat/completions"
     payload = {
-        "model": FREE_AI_MODEL,
+        "model": model_name,
         "temperature": 0.7,
         "max_tokens": 1200,
         "messages": [
@@ -98,9 +105,32 @@ def generate_ai_reply_sync(user_prompt: str, author_name: str) -> tuple[str | No
             content = (msg.get("content") or "").strip()
             if content:
                 return content, None
-        return None, "⚠️ OpenRouter أرسل رداً فارغاً، جرب ترسل مرة ثانية."
+        return None, f"{model_name}: رد فارغ"
+    except urllib.error.HTTPError as exc:
+        body = ""
+        try:
+            body = exc.read().decode("utf-8", errors="ignore")
+        except Exception:
+            pass
+        return None, f"{model_name}: HTTP {exc.code} ({body[:120]})"
     except Exception as exc:
-        return None, f"⚠️ تعذر الاتصال بالذكاء الاصطناعي حالياً: {exc}"
+        return None, f"{model_name}: {exc}"
+
+
+def generate_ai_reply_sync(user_prompt: str, author_name: str) -> tuple[str | None, str | None]:
+    if not FREE_AI_API_KEY:
+        return None, "⚠️ تأكد من إضافة مفتاح FREE_AI_API_KEY بشكل صحيح في Render."
+
+    errors: list[str] = []
+    for model_name in FREE_AI_MODELS:
+        content, err = call_openrouter_model(model_name, user_prompt, author_name)
+        if content:
+            return content, None
+        if err:
+            errors.append(err)
+
+    last_err = errors[-1] if errors else "تعذر الاتصال"
+    return None, f"⚠️ تعذر الاتصال بالذكاء الاصطناعي حالياً: {last_err}"
 
 
 intents = discord.Intents.default()
@@ -177,7 +207,6 @@ async def handle_channel_actions(message: discord.Message, raw_text: str) -> boo
     if not message.guild:
         return False
 
-    # حذف روم
     delete_match = re.search(r"(?:احذف|امسح|حذف|مسح)\s+(?:الروم|القناة)(?:\s+(.*))?$", raw_text)
     if delete_match:
         if not has_admin_or_perm(message.author, "manage_channels"):
@@ -201,7 +230,6 @@ async def handle_channel_actions(message: discord.Message, raw_text: str) -> boo
             await message.channel.send(f"⚠️ صار خطأ أثناء حذف الروم: {exc}")
         return True
 
-    # إنشاء روم
     create_match = re.search(r"(?:سو|سوي|انشئ|أنشئ|افتح)\s+روم\s+(.+)$", raw_text)
     if create_match:
         if not has_admin_or_perm(message.author, "manage_channels"):
@@ -220,7 +248,6 @@ async def handle_channel_actions(message: discord.Message, raw_text: str) -> boo
             await message.channel.send(f"⚠️ صار خطأ أثناء إنشاء الروم: {exc}")
         return True
 
-    # قفل / فتح روم
     lock_match = re.search(r"(?:قفل|اقفل|سكر)\s+الروم(?:\s+(.*))?$", raw_text)
     if lock_match:
         if not has_admin_or_perm(message.author, "manage_channels"):
@@ -274,7 +301,6 @@ async def handle_role_actions(message: discord.Message, raw_text: str) -> bool:
     if not message.guild:
         return False
 
-    # إنشاء رتبة
     create_role_match = re.search(r"(?:سو|سوي|انشئ|أنشئ)\s+رتبة\s+(.+)$", raw_text)
     if create_role_match:
         if not has_admin_or_perm(message.author, "manage_roles"):
@@ -293,7 +319,6 @@ async def handle_role_actions(message: discord.Message, raw_text: str) -> bool:
             await message.channel.send(f"⚠️ صار خطأ أثناء إنشاء الرتبة: {exc}")
         return True
 
-    # حذف رتبة
     del_role_match = re.search(r"(?:احذف|امسح|حذف|مسح)\s+رتبة\s+(.+)$", raw_text)
     if del_role_match:
         if not has_admin_or_perm(message.author, "manage_roles"):
@@ -313,7 +338,6 @@ async def handle_role_actions(message: discord.Message, raw_text: str) -> bool:
             await message.channel.send(f"⚠️ صار خطأ أثناء حذف الرتبة: {exc}")
         return True
 
-    # إعطاء رتبة لعضو
     give_role_match = re.search(r"(?:اعط|اعطي|أعط|أعطي|ركب|حط)\s+(?:رتبة\s+)?(.+?)\s+(?:لـ|ل|حق)\s+(.+)$", raw_text)
     if give_role_match:
         if not has_admin_or_perm(message.author, "manage_roles"):
@@ -338,7 +362,6 @@ async def handle_role_actions(message: discord.Message, raw_text: str) -> bool:
             await message.channel.send(f"⚠️ صار خطأ أثناء إضافة الرتبة: {exc}")
         return True
 
-    # سحب / إزالة رتبة من عضو
     remove_role_match = re.search(r"(?:اسحب|شيل|ازل|أزل|احذف)\s+(?:رتبة\s+)?(.+?)\s+(?:من)\s+(.+)$", raw_text)
     if remove_role_match:
         if not has_admin_or_perm(message.author, "manage_roles"):
