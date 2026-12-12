@@ -30,8 +30,17 @@ RAMADAN_COUNTER_TEXT_CHANNEL_ID = os.getenv("RAMADAN_COUNTER_TEXT_CHANNEL_ID", "
 RAMADAN_START_DATE = os.getenv("RAMADAN_START_DATE", "2027-02-07").strip()
 RAMADAN_LIVE_UPDATE_SECONDS = int(os.getenv("RAMADAN_LIVE_UPDATE_SECONDS", "5"))
 
+DEFAULT_FREE_MODELS = (
+    "openrouter/free",
+    "google/gemma-3-27b-it:free",
+    "google/gemma-3-12b-it:free",
+    "meta-llama/llama-3.3-70b-instruct:free",
+    "qwen/qwen3-coder:free",
+    "deepseek/deepseek-r1:free",
+)
+
 FREE_AI_MODELS: list[str] = []
-for _m in [CUSTOM_FREE_MODEL, "openrouter/free"]:
+for _m in [CUSTOM_FREE_MODEL, *DEFAULT_FREE_MODELS]:
     if _m and _m not in FREE_AI_MODELS:
         FREE_AI_MODELS.append(_m)
 
@@ -42,7 +51,11 @@ SAUDI_QUICK_FALLBACKS = (
     "أرحب، موجود ومصحصح معكم، وش السالفة؟",
     "يا هلا بالشلة، عطني علومك!",
     "سمّ يا بعدي، طرمبة بالخدمة.",
+    "حياك الله، وش في بالك اليوم؟",
+    "أبشر بعزك، قول وش عندك؟",
 )
+
+LAST_FALLBACK_REPLY = ""
 
 PRAYER_NAMES_AR = {
     "Fajr": "الفجر",
@@ -240,7 +253,8 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
     }
 
     last_info = "رد فارغ"
-    for attempt in range(3):
+    max_attempts = 2 if model_name == "openrouter/free" else 1
+    for attempt in range(max_attempts):
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
@@ -255,7 +269,7 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
         )
 
         try:
-            with urllib.request.urlopen(req, timeout=25) as resp:
+            with urllib.request.urlopen(req, timeout=20) as resp:
                 raw_body = resp.read().decode("utf-8", errors="ignore")
                 data = json.loads(raw_body)
 
@@ -273,9 +287,8 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
             else:
                 last_info = "رد فارغ مؤقتاً"
 
-            print(f"OpenRouter empty/unusable response ({model_name}, attempt {attempt + 1}): {raw_body[:220]}")
-            if attempt < 2:
-                time.sleep(0.6)
+            if attempt + 1 < max_attempts:
+                time.sleep(0.4)
                 continue
             return None, f"{model_name}: {last_info}"
         except urllib.error.HTTPError as exc:
@@ -284,13 +297,19 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
                 body = exc.read().decode("utf-8", errors="ignore")
             except Exception:
                 pass
-            print(f"OpenRouter HTTP error ({model_name}): {exc.code} {body[:220]}")
-            return None, f"{model_name}: HTTP {exc.code}"
+            return None, f"{model_name}: HTTP {exc.code} ({body[:100]})"
         except Exception as exc:
-            print(f"OpenRouter exception ({model_name}): {exc}")
             return None, f"{model_name}: {exc}"
 
     return None, f"{model_name}: {last_info}"
+
+
+def pick_non_repeating_fallback() -> str:
+    global LAST_FALLBACK_REPLY
+    candidates = [f for f in SAUDI_QUICK_FALLBACKS if f != LAST_FALLBACK_REPLY] or list(SAUDI_QUICK_FALLBACKS)
+    chosen = random.choice(candidates)
+    LAST_FALLBACK_REPLY = chosen
+    return chosen
 
 
 def generate_ai_reply_sync(user_prompt: str, author_name: str) -> tuple[str | None, str | None]:
@@ -302,7 +321,7 @@ def generate_ai_reply_sync(user_prompt: str, author_name: str) -> tuple[str | No
         if content:
             return content, None
 
-    return random.choice(SAUDI_QUICK_FALLBACKS), None
+    return pick_non_repeating_fallback(), None
 
 
 def fetch_prayer_timings_sync(now_local: datetime) -> dict[str, str] | None:
