@@ -1018,7 +1018,7 @@ async def give_role_command(interaction: discord.Interaction, member: discord.Me
         await member.add_roles(role, reason=f"إضافة رتبة بواسطة {interaction.user}")
         await interaction.response.send_message(f"✅ تم إعطاء رتبة **{role.name}** إلى {member.mention}.")
     except discord.Forbidden:
-        await interaction.response.send_message("⚠️ ارفع رتبة البوت فوق الرتبة المطلوبة.", ephemeral=True)
+        await interaction.response.send_message("⚠️ ارفع رتبة البوت فوق رتبة العضو والرتبة المضافة.")
     except Exception as exc:
         await interaction.response.send_message(f"⚠️ تعذر إعطاء الرتبة: {exc}", ephemeral=True)
 
@@ -1036,7 +1036,7 @@ async def remove_role_command(interaction: discord.Interaction, member: discord.
         await member.remove_roles(role, reason=f"سحب رتبة بواسطة {interaction.user}")
         await interaction.response.send_message(f"✅ تم سحب رتبة **{role.name}** من {member.mention}.")
     except discord.Forbidden:
-        await interaction.response.send_message("⚠️ ارفع رتبة البوت فوق الرتبة المطلوبة.", ephemeral=True)
+        await interaction.response.send_message("⚠️ ارفع رتبة البوت فوق الرتبة المطلوبة سحبها.")
     except Exception as exc:
         await interaction.response.send_message(f"⚠️ تعذر سحب الرتبة: {exc}", ephemeral=True)
 
