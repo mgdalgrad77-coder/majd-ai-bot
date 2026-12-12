@@ -42,8 +42,8 @@ SAUDI_QUICK_FALLBACKS = (
 )
 
 SAUDI_JOKES_AND_BANTER = (
-    "اسمع هذي يا بعدي: مرة واحد بخيل اشترى لعياله آيس كريم، لحسه ووزع عليهم الأعواد وقال لهم: ترى الطعم واصل للخشب بس خلوا عندكم خيال واسع وعيشوا الجو 😂🔥",
-    "خذ هذي على الطاير: ليش الكتاب دايم يحس إنه مظلوم؟ لأن كل ما فتحوا صفحة قلبوها، وإذا زعلوا سكّروه ورموه في الزاوية... حياة صعبة والله بس صامل 😂",
+    "اسمع هذي يا بعدي: أستاذ رياضيات سأل طالبه: لو معك عشر تفاحات وأخذت منك أربع كم يبقى؟ قال له: عشر! قال له: كيف عشر؟ قال له: لأني ما عطيتك أصلاً 😂🔥",
+    "خذ هذي على الطاير: أستاذ رياضيات قال للطلاب: المسألة سهلة جداً بس تحتاج شوية تركيز... ومن بعدها نص الفصل دخل في غيبوبة حسابية 😂",
     "وش يقول الجدار للجدار؟ يقول له: اسمع ترى أنا شايل السقف فوق راسي وأنت متكي، خلنا نلتقي عند الزاوية ونتفاهم على الوضع ونشوف من اللي تعبان أكثر 😎😂",
     "عشان تضحك من قلب: أنا أكثر واحد يشتغل في السيرفر ليل نهار ولا أحد يعطيني راتب، حتى البسكويت يجيني بالقطارة، بس يلا فداكم الشغل والوناسة والطقطقة 😂",
 )
@@ -263,7 +263,7 @@ def call_pollinations_post_sync(user_prompt: str, author_name: str) -> str:
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=7) as resp:
+    with urllib.request.urlopen(req, timeout=5) as resp:
         raw_body = resp.read().decode("utf-8", errors="ignore").strip()
 
     if raw_body.startswith("{"):
@@ -291,7 +291,7 @@ def call_pollinations_get_sync(user_prompt: str, author_name: str) -> str:
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
         },
     )
-    with urllib.request.urlopen(req, timeout=7) as resp:
+    with urllib.request.urlopen(req, timeout=5) as resp:
         raw_body = resp.read().decode("utf-8", errors="ignore").strip()
     return sanitize_saudi_reply(raw_body)
 
@@ -311,13 +311,13 @@ def get_free_models_sync() -> list[str]:
             "https://openrouter.ai/api/v1/models",
             headers={"User-Agent": "TurmbahBot/1.0"},
         )
-        with urllib.request.urlopen(req, timeout=6) as resp:
+        with urllib.request.urlopen(req, timeout=5) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore"))
         for item in data.get("data") or []:
             mid = str(item.get("id") or "").strip()
             if mid.endswith(":free") and mid not in models:
                 models.append(mid)
-                if len(models) >= 4:
+                if len(models) >= 3:
                     break
     except Exception:
         pass
@@ -359,7 +359,7 @@ def call_openrouter_fallback_sync(user_prompt: str, author_name: str) -> str:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=7) as resp:
+            with urllib.request.urlopen(req, timeout=5) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="ignore"))
             choices = data.get("choices") or []
             if choices and isinstance(choices[0], dict):
@@ -1113,7 +1113,7 @@ async def on_ready():
         await tree.sync()
     except Exception as exc:
         print(f"Slash sync warning: {exc}")
-    print(f"Logged in as {client.user}")
+    print(f"Logged in as {client.user} (id={client.user.id if client.user else None})")
 
 
 @client.event
@@ -1122,13 +1122,14 @@ async def on_message(message: discord.Message):
         return
 
     raw_text = (message.content or "").strip()
-    if not raw_text:
-        return
+    print(f"MSG from {message.author} in #{getattr(message.channel, 'name', 'DM')}: {raw_text!r}")
 
     mentioned = is_bot_mentioned(message, raw_text)
     has_trigger = any(word in raw_text for word in TRIGGER_WORDS)
 
     if not mentioned and not has_trigger:
+        if not raw_text:
+            print("WARNING: raw_text is empty -> Check MESSAGE CONTENT INTENT in Discord Developer Portal!")
         return
 
     if is_duplicate_message(message.id):
