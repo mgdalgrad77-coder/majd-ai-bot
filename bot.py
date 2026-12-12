@@ -16,11 +16,9 @@ FREE_AI_API_KEY = os.getenv("FREE_AI_API_KEY", "").strip()
 
 FREE_AI_MODELS = [
     "openrouter/free",
-    "meta-llama/llama-3.3-70b-instruct:free",
     "meta-llama/llama-3.2-3b-instruct:free",
     "mistralai/mistral-small-3.1-24b-instruct:free",
     "google/gemma-3-27b-it:free",
-    "qwen/qwen3-coder:free",
 ]
 
 TRIGGER_WORDS = ("طرمبه", "طرمبة")
