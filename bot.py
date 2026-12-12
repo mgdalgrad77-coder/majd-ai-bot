@@ -30,7 +30,6 @@ ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 PRIMARY_AI_MODELS = [
     "gemini-3.8-flash",
-    "gemini-2.5-flash",
 ]
 
 _PROCESSED_MESSAGE_IDS: set[int] = set()
@@ -400,7 +399,7 @@ async def setup_guild_environment(
     return "\n".join(report_lines)
 
 # ==========================================
-# 7. دالة توليد رد الذكاء الاصطناعي السريع وقفل التكرار
+# 7. دالة توليد رد الذكاء الاصطناعي وقفل التكرار
 # ==========================================
 def generate_ai_reply_sync(prompt_payload: str) -> tuple[str | None, str | None]:
     if not ai_client:
