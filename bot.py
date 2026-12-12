@@ -20,14 +20,11 @@ from google import genai
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
-# معرّف حسابك (User ID) لربط رتبة قائد السيرفر تلقائياً، أو يُستخدم منفّذ أمر /إعداد كبديل
 LEADER_USER_ID_RAW = os.getenv("LEADER_USER_ID", "").strip()
 LEADER_USER_ID: int | None = int(LEADER_USER_ID_RAW) if LEADER_USER_ID_RAW.isdigit() else None
 
-# تهيئة الذكاء الاصطناعي (طرمبة)
 ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
-# إعدادات التوقيت والرومات المخصصة للأذان والأذكار
 HAIL_TZ = ZoneInfo("Asia/Riyadh")
 PRAYER_ANNOUNCE_CHANNEL = "الأذان"
 DHIKR_ANNOUNCE_CHANNEL = "الأذكار"
@@ -77,7 +74,6 @@ SERVER_BLUEPRINT = [
     },
 ]
 
-# الرومات المقفلة (الكل يشوفها ويقرأها، والكتابة للبوت ورتبة قائد السيرفر فقط)
 READ_ONLY_CHANNELS = {
     "الأخبار",
     "الأذكار",
@@ -85,7 +81,6 @@ READ_ONLY_CHANNELS = {
     "الأذان",
 }
 
-# الرسائل التلقائية عند إنشاء الرومات
 CHANNEL_WELCOME_MESSAGES = {
     "شات-مشكل-فلافل": (
         "🥙 **حياكم الله في شات مشكل فلافل**\n"
@@ -152,7 +147,6 @@ bot = TurmbahBot()
 # 5. دوال مواقيت الصلاة والأذكار (توقيت حائل)
 # ==========================================
 def fetch_hail_fajr_maghrib(date_str: str) -> tuple[str | None, str | None]:
-    """يجلب وقت الفجر والمغرب لحائل بصيغة HH:MM حسب تقويم أم القرى."""
     url = (
         f"https://api.aladhan.com/v1/timingsByCity/{date_str}"
         "?city=Hail&country=Saudi%20Arabia&method=4"
@@ -232,7 +226,7 @@ async def dhikr_watcher_loop(bot_instance: commands.Bot):
         await asyncio.sleep(30)
 
 # ==========================================
-# 6. دوال مساعدة للرتب وإعداد السيرفر
+# 6. دوال مساعدة للرتب وإعداد السيرفر (بدون حذف رومات)
 # ==========================================
 async def assign_matching_member_roles(guild: discord.Guild, role: discord.Role, match_names: List[str]) -> List[str]:
     assigned: List[str] = []
@@ -257,18 +251,9 @@ async def assign_matching_member_roles(guild: discord.Guild, role: discord.Role,
 
 async def setup_guild_environment(
     guild: discord.Guild,
-    wipe_existing: bool = False,
     leader_member: discord.Member | None = None,
 ) -> str:
     report_lines = []
-
-    if wipe_existing:
-        for channel in list(guild.channels):
-            try:
-                await channel.delete(reason="مسح الرومات القديمة بعد التأكيد بواسطة طرمبة")
-            except Exception:
-                pass
-        report_lines.append("🧹 تم مسح الرومات القديمة بالكامل بعد التأكيد.")
 
     existing_roles = {r.name: r for r in guild.roles}
     for r_data in reversed(ROLES_BLUEPRINT):
@@ -283,8 +268,8 @@ async def setup_guild_environment(
                     mentionable=True,
                     reason="إنشاء رتب الشلة بواسطة طرمبة",
                 )
-            except discord.Forbidden:
-                report_lines.append(f"⚠️ ما قدرت أنشئ رتبة {role_name} (تأكد من صلاحيات البوت).")
+            except Exception as exc:
+                report_lines.append(f"⚠️ رتبة {role_name}: {exc}")
                 continue
 
         assigned = await assign_matching_member_roles(guild, role, r_data["match_names"])
@@ -302,14 +287,19 @@ async def setup_guild_environment(
         try:
             await target_leader.add_roles(leader_role, reason="ربط رتبة قائد السيرفر تلقائياً بواسطة طرمبة")
             report_lines.append(f"👑 تم ربط رتبة **{leader_role.name}** تلقائياً بحسابك ({target_leader.display_name})!")
-        except discord.Forbidden:
-            report_lines.append(f"⚠️ ما قدرت ألبسك رتبة {leader_role.name}؛ ارفع رتبة البوت فوق رتبة القائد في إعدادات السيرفر.")
+        except Exception as exc:
+            report_lines.append(f"⚠️ ربط رتبة القائد: {exc}")
 
     for section in SERVER_BLUEPRINT:
         cat_name = section["category"]
         category = discord.utils.get(guild.categories, name=cat_name)
         if not category:
-            category = await guild.create_category(name=cat_name, reason="إعداد السيرفر بواسطة طرمبة")
+            try:
+                category = await guild.create_category(name=cat_name, reason="إعداد السيرفر بواسطة طرمبة")
+                report_lines.append(f"📁 تم إنشاء قائمة: **{cat_name}**")
+            except Exception as exc:
+                report_lines.append(f"❌ فشل إنشاء قائمة {cat_name}: {exc}")
+                continue
 
         for ch_name in section["text_channels"]:
             overwrites = None
@@ -332,34 +322,42 @@ async def setup_guild_environment(
 
             ch = discord.utils.get(category.text_channels, name=ch_name)
             if not ch:
-                ch = await guild.create_text_channel(
-                    name=ch_name,
-                    category=category,
-                    overwrites=overwrites,
-                    reason="إعداد السيرفر بواسطة طرمبة",
-                )
-                if ch_name in CHANNEL_WELCOME_MESSAGES:
-                    msg = await ch.send(CHANNEL_WELCOME_MESSAGES[ch_name])
-                    try:
-                        await msg.pin()
-                    except Exception:
-                        pass
+                try:
+                    ch = await guild.create_text_channel(
+                        name=ch_name,
+                        category=category,
+                        overwrites=overwrites,
+                        reason="إعداد السيرفر بواسطة طرمبة",
+                    )
+                    report_lines.append(f"💬 تم إنشاء روم كتابي: **#{ch_name}**")
+                    if ch_name in CHANNEL_WELCOME_MESSAGES:
+                        msg = await ch.send(CHANNEL_WELCOME_MESSAGES[ch_name])
+                        try:
+                            await msg.pin()
+                        except Exception:
+                            pass
+                except Exception as exc:
+                    report_lines.append(f"❌ فشل إنشاء روم #{ch_name}: {exc}")
             elif overwrites is not None:
                 try:
                     await ch.edit(overwrites=overwrites, reason="تحديث صلاحيات الروم المغلق بواسطة طرمبة")
-                except discord.Forbidden:
+                except Exception:
                     pass
 
         for vc_name in section["voice_channels"]:
             vc = discord.utils.get(category.voice_channels, name=vc_name)
             if not vc:
-                await guild.create_voice_channel(
-                    name=vc_name,
-                    category=category,
-                    reason="إعداد السيرفر بواسطة طرمبة",
-                )
+                try:
+                    await guild.create_voice_channel(
+                        name=vc_name,
+                        category=category,
+                        reason="إعداد السيرفر بواسطة طرمبة",
+                    )
+                    report_lines.append(f"🔊 تم إنشاء روم صوتي: **{vc_name}**")
+                except Exception as exc:
+                    report_lines.append(f"❌ فشل إنشاء روم صوتي {vc_name}: {exc}")
 
-    report_lines.append("✅ تم تجهيز القوائم (الشات، الصوتي، هام) وقفل الأخبار والأذكار وقوانين-رمضان والأذان للبوت ورتبة قائد السيرفر فقط!")
+    report_lines.append("✅ اكتمل بناء الهيكل الجديد دون مسح أي رومات!")
     return "\n".join(report_lines)
 
 # ==========================================
@@ -417,58 +415,18 @@ async def on_message(message: discord.Message):
 # ==========================================
 # 8. أوامر السلاش العربية (/إعداد، /مافيا، /كراسي)
 # ==========================================
-class ConfirmWipeView(discord.ui.View):
-    def __init__(self, guild: discord.Guild, author_id: int, leader_member: discord.Member | None):
-        super().__init__(timeout=45)
-        self.guild = guild
-        self.author_id = author_id
-        self.leader_member = leader_member
-
-    @discord.ui.button(label="تأكيد مسح الرومات وإعادة البناء", style=discord.ButtonStyle.danger)
-    async def confirm_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.author_id:
-            await interaction.response.send_message("❌ هذا الزر لصاحب الأمر فقط!", ephemeral=True)
-            return
-
-        for child in self.children:
-            child.disabled = True
-        await interaction.response.edit_message(content="⏳ جاري مسح الرومات القديمة وبناء الهيكل الجديد...", view=self)
-
-        result = await setup_guild_environment(self.guild, wipe_existing=True, leader_member=self.leader_member)
-        await interaction.followup.send(f"🎉 **اكتمل إعداد السيرفر بعد التأكيد!**\n\n{result}", ephemeral=True)
-
-    @discord.ui.button(label="إلغاء", style=discord.ButtonStyle.secondary)
-    async def cancel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.author_id:
-            await interaction.response.send_message("❌ هذا الزر لصاحب الأمر فقط!", ephemeral=True)
-            return
-
-        for child in self.children:
-            child.disabled = True
-        await interaction.response.edit_message(content="🛡️ تم الإلغاء، الرومات القديمة محفوظة ولم يُحذف شيء.", view=self)
-
-
-@bot.tree.command(name="إعداد", description="تجهيز رومات السيرفر ورتب الشلة (حصري للقائد)")
-@app_commands.describe(تنظيف_القديم="هل تريد مسح الرومات القديمة؟ سيطلب منك تأكيداً قبل الحذف")
+@bot.tree.command(name="إعداد", description="بناء رومات السيرفر ورتب الشلة مباشرة (بدون حذف أي رومات)")
 @app_commands.checks.has_permissions(administrator=True)
-async def setup_command(interaction: discord.Interaction, تنظيف_القديم: bool = False):
+async def setup_command(interaction: discord.Interaction):
     member_invoker = interaction.user if isinstance(interaction.user, discord.Member) else None
     if not interaction.guild or not member_invoker or not member_invoker.guild_permissions.administrator:
-        await interaction.response.send_message("❌ هذا الأمر مخصص لـ **قائد السيرفر** فقط، مو للشلة!", ephemeral=True)
+        await interaction.response.send_message("❌ هذا الأمر مخصص لـ **قائد السيرفر** فقط!", ephemeral=True)
         return
 
-    if تنظيف_القديم:
-        view = ConfirmWipeView(guild=interaction.guild, author_id=interaction.user.id, leader_member=member_invoker)
-        await interaction.response.send_message(
-            "⚠️ **تنبيه:** أنت على وشك مسح جميع الرومات القديمة وإعادة بنائها من الصفر.\nهل أنت متأكد وتقبل الحذف؟",
-            view=view,
-            ephemeral=True,
-        )
-        return
-
-    await interaction.response.defer(ephemeral=True)
-    result = await setup_guild_environment(interaction.guild, wipe_existing=False, leader_member=member_invoker)
-    await interaction.followup.send(f"🎉 **اكتمل إعداد السيرفر (بدون حذف الرومات القديمة)!**\n\n{result}", ephemeral=True)
+    await interaction.response.defer()
+    result = await setup_guild_environment(interaction.guild, leader_member=member_invoker)
+    for i in range(0, len(result), 1900):
+        await interaction.followup.send(result[i:i + 1900])
 
 
 @setup_command.error
