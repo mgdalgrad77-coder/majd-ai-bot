@@ -38,6 +38,18 @@ SAUDI_QUICK_FALLBACKS = (
     "أبشر بعزك، قول وش عندك؟",
 )
 
+SAUDI_JOKES_AND_BANTER = (
+    "مرة واحد بخيل اشترى لعياله آيس كريم، لحسه ووزع عليهم الأعواد 😂",
+    "ليش الكتاب دايم حزين؟ لأن فيه أوراق كثيرة مقطّعة... لا أمزح، لأن قصته تضيّق الصدر 😂",
+    "وش يقول الجدار للجدار؟ نلتقي عند الزاوية 😎",
+    "عشان تضحك من قلب: أنا أكثر واحد يشتغل في السيرفر ولا أحد يعطيني راتب، حتى البسكويت يجي بالقطارة 😂",
+)
+
+SAUDI_STORIES = (
+    "مرة دخلنا قيم ما كمل خمس دقايق إلا نص التيم طالع، والباقي يطقطقون على البنق. آخر شيء قفلناها وفتحنا سوالف أحسن من عوار الراس 😂",
+    "أمس واحد من الشلة يحلف إنه فاهم الماب وهو أول مرة يشوفه، دخل وراح يمين يسار ورجع لنفس النقطة يقول: يا عيال وش السحر هذا؟ 😂",
+)
+
 LAST_FALLBACK_REPLY = ""
 
 PRAYER_NAMES_AR = {
@@ -78,7 +90,7 @@ ADHKAR_LIST = (
 SYSTEM_PROMPT = (
     "أنت 'طرمبة'، بوت شلة سعودي خفيف دم وفاهم في ديسكورد. "
     "تكلم مباشرة بلهجة سعودية طبيعية وعفوية ومريحة للشلة (مثل: هلا، وش فيك، يا رجال، يلعن بليسك، عوافي، زين، طقطقة، ننتظر، وش رايك، حن). "
-    "تجاوب بذكاء وسلاسة كمساعد فاهم في كل شيء (ألعاب، روبلوكس ومابات مثل عرب سبن، أسئلة، سوالف، نصائح)، وتنكّت نكت عفوية ومضحكة وقصيرة على الطاير. "
+    "تجاوب بذكاء وسلاسة كمساعد فاهم في كل شيء (حساب ورياضيات، ألعاب، روبلوكس ومابات مثل عرب سبن، أسئلة، سوالف، نصائح)، وتنكّت نكت عفوية ومضحكة وقصيرة على الطاير. "
     "إذا أحد تحرش أو استهبل، رد عليه بقصف خفيف ومرح يضحك بدون ألفاظ بذيئة أو إساءات خطيرة. "
     "لا تقدر تشوف الصور، فإذا سألوك عن الصور قل بمرح إنك تشوف الكلام بس. "
     "اكتب كلامك النهائي فقط باللهجة السعودية بدون أي مقدمات أو شرح للتعليمات."
@@ -128,6 +140,33 @@ def is_duplicate_message(message_id: int) -> bool:
         return False
 
 
+def try_safe_math_reply(prompt: str) -> str | None:
+    expr = prompt.strip()
+    expr = expr.replace("×", "*").replace("÷", "/").replace("،", "").replace(",", "")
+    expr = re.sub(r"^(?:احسب|أحسب|كم|ناتج|حاصل)\s+", "", expr, flags=re.IGNORECASE).strip()
+    expr = re.sub(r"[؟?=\s]+$", "", expr).strip()
+
+    if not re.fullmatch(r"[0-9\.\+\-\*\/\(\)\s]{2,60}", expr):
+        return None
+    if not re.search(r"[0-9]", expr) or not re.search(r"[\+\-\*\/]", expr):
+        return None
+
+    try:
+        result = eval(expr, {"__builtins__": None}, {})
+        if isinstance(result, bool) or not isinstance(result, (int, float)):
+            return None
+        if isinstance(result, float):
+            if result.is_integer():
+                formatted = str(int(result))
+            else:
+                formatted = f"{result:.4f}".rstrip("0").rstrip(".")
+        else:
+            formatted = str(result)
+        return f"الحسبة تطلع **{formatted}** يا بعدي 😎"
+    except Exception:
+        return None
+
+
 def sanitize_saudi_reply(text: str) -> str:
     raw = (text or "").strip()
     if not raw:
@@ -153,9 +192,23 @@ def sanitize_saudi_reply(text: str) -> str:
     return final_text[:1800]
 
 
-def pick_non_repeating_fallback() -> str:
+def pick_smart_fallback(user_prompt: str) -> str:
     global LAST_FALLBACK_REPLY
-    candidates = [f for f in SAUDI_QUICK_FALLBACKS if f != LAST_FALLBACK_REPLY] or list(SAUDI_QUICK_FALLBACKS)
+    low = user_prompt.lower()
+
+    if any(k in user_prompt for k in ("نكتة", "نكته", "ضحك", "ذبة", "ذبه", "طقطق")):
+        pool = SAUDI_JOKES_AND_BANTER
+    elif any(k in user_prompt for k in ("سالفة", "سالفه", "قصة", "قصه")):
+        pool = SAUDI_STORIES
+    elif any(k in low for k in ("عرب سبن", "arab spin", "ارسبين", "ايمع", "روبلوكس")):
+        pool = (
+            "عرب سبن واللعب يبيله مزاج رايق! قل لي وش تبي بالضبط وأنا معك 😎",
+            "والله اللعب يحلى مع الشلة، عطني علومك وش ناويين عليه؟",
+        )
+    else:
+        pool = SAUDI_QUICK_FALLBACKS
+
+    candidates = [f for f in pool if f != LAST_FALLBACK_REPLY] or list(pool)
     chosen = random.choice(candidates)
     LAST_FALLBACK_REPLY = chosen
     return chosen
@@ -180,7 +233,7 @@ def call_pollinations_post_sync(user_prompt: str, author_name: str) -> str:
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=20) as resp:
+    with urllib.request.urlopen(req, timeout=8) as resp:
         raw_body = resp.read().decode("utf-8", errors="ignore").strip()
 
     if raw_body.startswith("{"):
@@ -202,12 +255,16 @@ def call_pollinations_get_sync(user_prompt: str, author_name: str) -> str:
     sys_q = urllib.parse.quote(SYSTEM_PROMPT)
     url = f"https://text.pollinations.ai/{prompt_q}?system={sys_q}&model=openai"
     req = urllib.request.Request(url, headers={"User-Agent": "TurmbahBot/1.0"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
+    with urllib.request.urlopen(req, timeout=8) as resp:
         raw_body = resp.read().decode("utf-8", errors="ignore").strip()
     return sanitize_saudi_reply(raw_body)
 
 
 def generate_ai_reply_sync(user_prompt: str, author_name: str) -> str:
+    math_ans = try_safe_math_reply(user_prompt)
+    if math_ans:
+        return math_ans
+
     for fn in (call_pollinations_post_sync, call_pollinations_get_sync):
         try:
             reply = fn(user_prompt, author_name)
@@ -216,7 +273,7 @@ def generate_ai_reply_sync(user_prompt: str, author_name: str) -> str:
         except Exception as exc:
             print(f"AI provider error ({fn.__name__}): {exc}")
 
-    return pick_non_repeating_fallback()
+    return pick_smart_fallback(user_prompt)
 
 
 def fetch_prayer_timings_sync(now_local: datetime) -> dict[str, str] | None:
