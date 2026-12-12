@@ -18,12 +18,18 @@ from google import genai
 # 1. إعدادات المفاتيح والبيئة (Environment Variables)
 # ==========================================
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+GEMINI_API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip()
 
 LEADER_USER_ID_RAW = os.getenv("LEADER_USER_ID", "").strip()
 LEADER_USER_ID: int | None = int(LEADER_USER_ID_RAW) if LEADER_USER_ID_RAW.isdigit() else None
 
 ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+
+GEMINI_MODELS_FALLBACK = [
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-1.5-flash",
+]
 
 HAIL_TZ = ZoneInfo("Asia/Riyadh")
 PRAYER_ANNOUNCE_CHANNEL = "🕌・الأذان"
@@ -365,7 +371,42 @@ async def setup_guild_environment(
     return "\n".join(report_lines)
 
 # ==========================================
-# 7. أحداث البوت (تشغيل + ردود الذكاء الاصطناعي)
+# 7. دالة توليد رد الذكاء الاصطناعي مع تبديل تلقائي للموديلات
+# ==========================================
+def generate_ai_reply_sync(prompt_payload: str) -> tuple[str | None, str | None]:
+    if not ai_client:
+        return None, "مفتاح GEMINI_API_KEY غير مضاف أو فارغ."
+
+    last_error = "خطأ غير معروف"
+    for model_name in GEMINI_MODELS_FALLBACK:
+        try:
+            response = ai_client.models.generate_content(
+                model=model_name,
+                contents=prompt_payload,
+            )
+            text = (getattr(response, "text", None) or "").strip()
+            if text:
+                return text, None
+            last_error = f"رد فارغ من {model_name}"
+        except Exception as exc:
+            last_error = f"{model_name}: {exc}"
+            print(f"AI Model Error ({model_name}): {exc}")
+
+    return None, last_error
+
+
+def format_friendly_ai_error(raw_error: str) -> str:
+    lowered = raw_error.lower()
+    if "غير مضاف" in raw_error or "api_key" in lowered or "401" in lowered or "invalid" in lowered:
+        return "⚠️ مشكلة في مفتاح **GEMINI_API_KEY** (تأكد أنه مضاف وصحيح بدون مسافات)."
+    if "429" in lowered or "quota" in lowered or "resource_exhausted" in lowered:
+        return "⚠️ وصلنا للحد المسموح من طلبات Gemini حالياً (Quota/Rate Limit)، جرب بعد شوي."
+    if "404" in lowered or "not_found" in lowered:
+        return "⚠️ الموديل غير متاح على المفتاح الحالي، جربنا عدة موديلات وما ضبط."
+    return f"⚠️ تعذر الاتصال بالذكاء الاصطناعي حالياً: `{raw_error[:180]}`"
+
+# ==========================================
+# 8. أحداث البوت (تشغيل + ردود الذكاء الاصطناعي)
 # ==========================================
 @bot.event
 async def on_ready():
@@ -385,38 +426,33 @@ async def on_message(message: discord.Message):
     has_trigger_word = any(word in message.content for word in ["طرمبة", "طرمبه"])
 
     if is_mentioned or is_ai_channel or has_trigger_word:
-        if not ai_client:
-            await message.reply("مفتاح الذكاء الاصطناعي (`GEMINI_API_KEY`) مو مضاف بالاستضافة يا طويل العمر!")
-            return
-
-        clean_prompt = message.content.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "").strip()
+        clean_prompt = message.content
+        if bot.user:
+            clean_prompt = clean_prompt.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "")
+        clean_prompt = clean_prompt.strip()
         if not clean_prompt:
             clean_prompt = "هلا طرمبة، عطنا تحية للشلة!"
 
         async with message.channel.typing():
-            try:
-                system_instruction = (
-                    "أنت 'طرمبة'، بوت الذكاء الاصطناعي الخاص بسيرفر ديسكورد لشلة أصدقاء "
-                    "(قائد السيرفر، محمد، أحمد، عبد الرحمن، خالد، علي). "
-                    "تكلم بلهجة سعودية طبيعية وخفيفة وبدون مبالغة، خلك مرح وتميل للمزح الخفيف وعصبيتك على مزح واستعباط بدون أي تجريح أو قسوة. "
-                    "جاوب أو عطهم فكرة مفيدة وممتعة في النهاية، وخل ردودك قصيرة وخفيفة."
-                )
-                response = await asyncio.to_thread(
-                    ai_client.models.generate_content,
-                    model="gemini-2.5-flash",
-                    contents=f"{system_instruction}\n\nرسالة {message.author.display_name}: {clean_prompt}",
-                )
-                reply_text = response.text or "سمّ، آمري؟"
+            system_instruction = (
+                "أنت 'طرمبة'، بوت الذكاء الاصطناعي الخاص بسيرفر ديسكورد لشلة أصدقاء "
+                "(قائد السيرفر، محمد، أحمد، عبد الرحمن، خالد، علي). "
+                "تكلم بلهجة سعودية طبيعية وخفيفة وبدون مبالغة، خلك مرح وتميل للمزح الخفيف وعصبيتك على مزح واستعباط بدون أي تجريح أو قسوة. "
+                "جاوب أو عطهم فكرة مفيدة وممتعة في النهاية، وخل ردودك قصيرة وخفيفة."
+            )
+            payload = f"{system_instruction}\n\nرسالة {message.author.display_name}: {clean_prompt}"
+            reply_text, err_reason = await asyncio.to_thread(generate_ai_reply_sync, payload)
+
+            if reply_text:
                 for i in range(0, len(reply_text), 1900):
                     await message.reply(reply_text[i:i + 1900])
-            except Exception as e:
-                await message.reply("علّق السستم شوي يا شباب، جربوا مرة ثانية! 😅")
-                print(f"AI Error: {e}")
+            else:
+                await message.reply(format_friendly_ai_error(err_reason or ""))
 
     await bot.process_commands(message)
 
 # ==========================================
-# 8. أوامر السلاش العربية (/إعداد، /مافيا، /كراسي)
+# 9. أوامر السلاش العربية (/إعداد، /مافيا، /كراسي)
 # ==========================================
 @bot.tree.command(name="إعداد", description="حذف الرومات القديمة وإعادة بناء السيرفر ورتب الشلة بالكامل")
 @app_commands.checks.has_permissions(administrator=True)
@@ -568,7 +604,7 @@ async def chairs_command(interaction: discord.Interaction):
             )
 
 # ==========================================
-# 9. تشغيل البوت (Keep-Alive + Discord)
+# 10. تشغيل البوت (Keep-Alive + Discord)
 # ==========================================
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
