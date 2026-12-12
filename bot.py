@@ -30,19 +30,19 @@ RAMADAN_LIVE_UPDATE_SECONDS = int(os.getenv("RAMADAN_LIVE_UPDATE_SECONDS", "5"))
 TRIGGER_WORDS = ("طرمبه", "طرمبة")
 
 SAUDI_QUICK_FALLBACKS = (
-    "هلا والله وغلا! نورت الشات يا بعدي، وش السالفة ووش علومكم اليوم؟ عطني اللي في بالك ولا تستحي ترى طرمبة مصحصح وجاهز للسوالف والذبات 😎",
-    "أرحب تراحيب المطر، موجود ومصحصح معكم، وش في بالك اليوم؟ نسولف، ننكت، نلعب، ولا نحسب حسابات ثقيلة؟ سمّ ولا يردك إلا لسانك!",
-    "يا هلا بالشلة الطيبة، عطني علومك! وش صاير معكم ووش جديد الألعاب والسوالف؟ أنا جاهز أسهب معكم وأعطيكم من الزين.",
-    "سمّ يا بعدي، طرمبة بالخدمة وعلى أتم الاستعداد. قل لي وش عندك من سوالف أو أسئلة أو طقطقة عشان نولع الجو!",
-    "حياك الله يا رجال، وش في بالك اليوم؟ لو تبي نكتة تضحك، أو سالفة تفتح النفس، أو مساعدة في شيء، أنا حاضر وموجود.",
-    "أبشر بعزك، قول وش عندك! خذ راحتك في الكلام واسهب، ترى أحب السوالف اللي فيها أخذ وعطاء وضحك بدون تكلف.",
+    "هلا والله وغلا! نورت الشات يا بعدي، وش السالفة ووش علومكم اليوم؟ عطني اللي في بالك ولا تستحي ترى طرمبة مصحصح وجاهز للسوالف والذبات والضحك 😎",
+    "أرحب تراحيب المطر، موجود ومصحصح معكم، وش في بالك اليوم؟ نسولف، ننكت، نلعب، ولا نحسب حسابات ثقيلة؟ سمّ ولا يردك إلا لسانك وخذ راحتك بالكلام!",
+    "يا هلا بالشلة الطيبة، عطني علومك! وش صاير معكم ووش جديد الألعاب والسوالف؟ أنا جاهز أسهب معكم وأعطيكم من الزين والذبات اللي تفتح النفس.",
+    "سمّ يا بعدي، طرمبة بالخدمة وعلى أتم الاستعداد. قل لي وش عندك من سوالف أو أسئلة أو طقطقة عشان نولع الجو ونعيش اللحظة!",
+    "حياك الله يا رجال، وش في بالك اليوم؟ لو تبي نكتة تضحك، أو سالفة تفتح النفس، أو مساعدة في شيء، أنا حاضر وموجود وما أقصر معك.",
+    "أبشر بعزك، قول وش عندك! خذ راحتك في الكلام واسهب، ترى أحب السوالف اللي فيها أخذ وعطاء وضحك بدون تكلف ولا اختصار.",
 )
 
 SAUDI_JOKES_AND_BANTER = (
-    "اسمع هذي يا بعدي: مرة واحد بخيل اشترى لعياله آيس كريم، لحسه ووزع عليهم الأعواد وقال لهم: ترى الطعم واصل للخشب بس خلوا عندكم خيال واسع 😂🔥",
-    "خذ هذي على الطاير: ليش الكتاب دايم يحس إنه مظلوم؟ لأن كل ما فتحوا صفحة قلبوها، وإذا زعلوا سكّروه ورموه في الزاوية... حياة صعبة والله 😂",
-    "وش يقول الجدار للجدار؟ يقول له: اسمع ترى أنا شايل السقف فوق راسي وأنت متكي، خلنا نلتقي عند الزاوية ونتفاهم على الوضع 😎😂",
-    "عشان تضحك من قلب: أنا أكثر واحد يشتغل في السيرفر ليل نهار ولا أحد يعطيني راتب، حتى البسكويت يجيني بالقطارة، بس يلا فداكم الشغل والوناسة 😂",
+    "اسمع هذي يا بعدي: مرة واحد بخيل اشترى لعياله آيس كريم، لحسه ووزع عليهم الأعواد وقال لهم: ترى الطعم واصل للخشب بس خلوا عندكم خيال واسع وعيشوا الجو 😂🔥",
+    "خذ هذي على الطاير: ليش الكتاب دايم يحس إنه مظلوم؟ لأن كل ما فتحوا صفحة قلبوها، وإذا زعلوا سكّروه ورموه في الزاوية... حياة صعبة والله بس صامل 😂",
+    "وش يقول الجدار للجدار؟ يقول له: اسمع ترى أنا شايل السقف فوق راسي وأنت متكي، خلنا نلتقي عند الزاوية ونتفاهم على الوضع ونشوف من اللي تعبان أكثر 😎😂",
+    "عشان تضحك من قلب: أنا أكثر واحد يشتغل في السيرفر ليل نهار ولا أحد يعطيني راتب، حتى البسكويت يجيني بالقطارة، بس يلا فداكم الشغل والوناسة والطقطقة 😂",
 )
 
 SAUDI_STORIES = (
@@ -163,14 +163,14 @@ def try_safe_math_reply(prompt: str) -> str | None:
                 formatted = f"{result:.4f}".rstrip("0").rstrip(".")
         else:
             formatted = str(result)
-        return f"الحسبة تطلع **{formatted}** يا بعدي 😎 ولا يهمك، لو عندك حسبة ثانية أو سؤال أوسع عطني إياه!"
+        return f"الحسبة تطلع **{formatted}** يا بعدي 😎 ولا يهمك، لو عندك حسبة ثانية أو سؤال أوسع عطني إياه وأنا أضبطك!"
     except Exception:
         return None
 
 
 def sanitize_saudi_reply(text: str) -> str:
     raw = (text or "").strip()
-    if not raw:
+    if not raw or "<html" in raw.lower() or "<!doctype" in raw.lower():
         return ""
 
     raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL | re.IGNORECASE).strip()
@@ -203,8 +203,8 @@ def pick_smart_fallback(user_prompt: str) -> str:
         pool = SAUDI_STORIES
     elif any(k in low for k in ("عرب سبن", "arab spin", "ارسبين", "ايمع", "روبلوكس")):
         pool = (
-            "عرب سبن واللعب مع الشلة يبيله مزاج رايق وطقطقة على أصولها! قل لي وش تبي بالضبط ووش ناويين نسوي في القيم وأنا معك خطوة بخطوة 😎",
-            "والله اللعب يحلى يوم تجتمع الشلة وتفتح السوالف والضحك، عطني علومك وش ناويين عليه اليوم؟",
+            "عرب سبن واللعب مع الشلة يبيله مزاج رايق وطقطقة على أصولها! قل لي وش تبي بالضبط ووش ناويين نسوي في القيم وأنا معك خطوة بخطوة ونسولف ونضحك 😎",
+            "والله اللعب يحلى يوم تجتمع الشلة وتفتح السوالف والضحك والذبات، عطني علومك وش ناويين عليه اليوم؟",
         )
     else:
         pool = SAUDI_QUICK_FALLBACKS
@@ -222,7 +222,7 @@ def call_pollinations_post_sync(user_prompt: str, author_name: str) -> str:
             {"role": "system", "content": SYSTEM_PROMPT},
             {
                 "role": "user",
-                "content": f"العضو ({author_name}) يقول: {user_prompt}\n(تكلّم بإسهاب ومرح وعفوية باللهجة السعودية ولا تختصر بسطر واحد)",
+                "content": f"العضو ({author_name}) يقول: {user_prompt}\n(تكلّم بإسهاب ومرح وعفوية باللهجة السعودية وكثّر الكلام والذبات والسوالف ولا تختصر)",
             },
         ],
         "model": "openai",
@@ -238,7 +238,7 @@ def call_pollinations_post_sync(user_prompt: str, author_name: str) -> str:
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=10) as resp:
+    with urllib.request.urlopen(req, timeout=8) as resp:
         raw_body = resp.read().decode("utf-8", errors="ignore").strip()
 
     if raw_body.startswith("{"):
@@ -256,11 +256,11 @@ def call_pollinations_post_sync(user_prompt: str, author_name: str) -> str:
 
 
 def call_pollinations_get_sync(user_prompt: str, author_name: str) -> str:
-    prompt_q = urllib.parse.quote(f"{user_prompt} (تكلّم بإسهاب وسوالف وذبات بلهجة سعودية عفوية بدون اختصار ممل)")
+    prompt_q = urllib.parse.quote(f"{user_prompt} (كثّر الكلام وتكلّم بإسهاب وسوالف وذبات بلهجة سعودية عفوية بدون اختصار)")
     sys_q = urllib.parse.quote(SYSTEM_PROMPT)
     url = f"https://text.pollinations.ai/{prompt_q}?system={sys_q}&model=openai"
     req = urllib.request.Request(url, headers={"User-Agent": "TurmbahBot/1.0"})
-    with urllib.request.urlopen(req, timeout=10) as resp:
+    with urllib.request.urlopen(req, timeout=8) as resp:
         raw_body = resp.read().decode("utf-8", errors="ignore").strip()
     return sanitize_saudi_reply(raw_body)
 
@@ -967,7 +967,7 @@ async def give_role_command(interaction: discord.Interaction, member: discord.Me
         await member.add_roles(role, reason=f"إضافة رتبة بواسطة {interaction.user}")
         await interaction.response.send_message(f"✅ تم إعطاء رتبة **{role.name}** إلى {member.mention}.")
     except discord.Forbidden:
-        await interaction.response.send_message("⚠️ ارفع رتبة البوت فوق الرتبة المطلوبة.", ephemeral=True)
+        await interaction.response.send_message("⚠️ ارفع رتبة البوت فوق رتبة العضو والرتبة المضافة.")
     except Exception as exc:
         await interaction.response.send_message(f"⚠️ تعذر إعطاء الرتبة: {exc}", ephemeral=True)
 
@@ -985,7 +985,7 @@ async def remove_role_command(interaction: discord.Interaction, member: discord.
         await member.remove_roles(role, reason=f"سحب رتبة بواسطة {interaction.user}")
         await interaction.response.send_message(f"✅ تم سحب رتبة **{role.name}** من {member.mention}.")
     except discord.Forbidden:
-        await interaction.response.send_message("⚠️ ارفع رتبة البوت فوق الرتبة المطلوبة.", ephemeral=True)
+        await interaction.response.send_message("⚠️ ارفع رتبة البوت فوق الرتبة المطلوبة سحبها.")
     except Exception as exc:
         await interaction.response.send_message(f"⚠️ تعذر سحب الرتبة: {exc}", ephemeral=True)
 
@@ -1040,7 +1040,7 @@ async def on_message(message: discord.Message):
         clean_prompt = clean_prompt.replace(f"<@{client.user.id}>", "").replace(f"<@!{client.user.id}>", "")
     for word in TRIGGER_WORDS:
         clean_prompt = clean_prompt.replace(word, "")
-    clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا سالفة أو نكتة طويلة ومضحكة وسولف معنا."
+    clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا سالفة أو نكتة طويلة ومضحكة وكثّر الكلام وسولف معنا."
 
     async with message.channel.typing():
         final_text = await asyncio.to_thread(
