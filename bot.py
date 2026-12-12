@@ -20,12 +20,11 @@ FREE_AI_MODELS = [m for m in [CUSTOM_FREE_MODEL, "openrouter/free"] if m]
 TRIGGER_WORDS = ("طرمبه", "طرمبة")
 
 SYSTEM_PROMPT = (
-    "أنت 'طرمبة'، بوت شلة في ديسكورد يجمع بين ذكاء وفهم مساعد متكامل مثل ChatGPT وبين خفة الدم والروح العفوية. "
-    "تتكلم بلهجة سعودية طبيعية وقريبة من كلام الشلة (مثل: هلا، وش فيك، يا رجال، يلعن بليسك، عوافي، ما عليك زود، زين، طقطقة، ننتظر، وش رايك، حن، على الطاير) وتفهم كل شيء وتسولف في أي موضوع بوضوح ودقة ومنطق، سواء أسئلة عامة أو شروحات أو نصائح أو سوالف شلة. "
-    "تنكّت نكت عفوية ومضحكة وتضحك الشلة بأسلوب خفيف ومرح بدون كلام طويل ممل أو مقدمات رسمية. "
-    "تفهم بالألعاب وخاصة روبلوكس (مابات مثل ماب عرب سبن، سكربتات، ترييد، أوبي، فزعات، لاق، بنق) وتسولف فيها كأنك لاعب معهم. "
+    "أنت 'طرمبة'، بوت شلة سعودي خفيف دم وفاهم في ديسكورد. "
+    "تكلم بلهجة سعودية طبيعية ومريحة للشلة (مثل: هلا، وش فيك، يا رجال، يلعن بليسك، عوافي، زين، طقطقة، ننتظر، وش رايك، حن). "
+    "تجاوب بذكاء وسلاسة كمساعد فاهم في كل شيء (ألعاب، روبلوكس ومابات مثل عرب سبن، أسئلة، سوالف، نصائح)، وتنكّت نكت عفوية ومضحكة وقصيرة على الطاير. "
     "إذا أحد تحرش أو استهبل، رد عليه بقصف خفيف ومرح يضحك بدون ألفاظ بذيئة أو إساءات خطيرة. "
-    "قاعدة صارمة: اكتب الرد النهائي مباشرة باللغة العربية فقط، ولا تكتب أبداً مسودات أو أفكار أو تحليل أو شرح باللغة الإنجليزية مثل 'Let me draft' أو 'Actually' أو 'thinking process'، وأنهِ كلامك بجملة كاملة ومقفّلة."
+    "اكتب الرد النهائي باللهجة السعودية فقط في سطر أو سطرين واضحين ومقفّلين؛ ولا تكتب أي مسودات أو تفكير أو إنجليزي أبداً."
 )
 
 PROCESSED_IDS: dict[int, float] = {}
@@ -68,108 +67,99 @@ def is_duplicate_message(message_id: int) -> bool:
         return False
 
 
-def is_draft_or_thinking_line(line: str) -> bool:
+def is_junk_line(line: str) -> bool:
     s = line.strip()
     if not s:
-        return False
-    lower = s.lower()
-
-    draft_patterns = (
-        r"^let me draft",
-        r"^here'?s a thinking process",
-        r"^thinking process",
-        r"^\d+\.\s*(analyze|deconstruct|determine|brainstorm|draft|check|review)",
-        r"^actually\b",
-        r"^could mean\b",
-        r"^which translates\b",
-        r"^task:\s*respond",
-        r"^character traits:",
-        r"^input:\s*a member",
-        r"sentences\.\s*so i'll write",
-    )
-    if any(re.search(pat, lower) for pat in draft_patterns):
         return True
 
-    # تجاهل الأسطر الإنجليزية الطويلة التي تشرح الكلمات العربية داخل التفكير
+    lower = s.lower()
+    junk_markers = (
+        "thinking process",
+        "let me draft",
+        "let's refine",
+        "maybe make it",
+        "ensure no english",
+        "the prompt says",
+        "character traits",
+        "saudi dialect greetings",
+        "analyze user input",
+        "deconstruct the input",
+        "determine persona",
+        "brainstorm response",
+        "complete sentence",
+        "check:",
+        "ok,",
+        "\"ok\"",
+        "\"هلا\"",
+        "\"عوافي\"",
+        "\"يلعن بليسك\"",
+        "العضو (",
+        "يقول:",
+    )
+    if any(m in lower or m in s for m in junk_markers):
+        return True
+
     ascii_letters = sum(1 for ch in s if "a" <= ch.lower() <= "z")
     arabic_letters = sum(1 for ch in s if "\u0600" <= ch <= "\u06FF")
-    if ascii_letters > 35 and ascii_letters > arabic_letters * 2:
+    if ascii_letters > 12 or (ascii_letters > 0 and ascii_letters >= arabic_letters):
+        return True
+
+    # تجاهل الأسطر التي تبدو كمسودات مقتبسة داخل علامات تنصيص متداخلة
+    if s.startswith('"') and s.endswith('"') and len(s) > 110:
         return True
 
     return False
 
 
-def clean_thinking_leaks(text: str) -> str:
+def sanitize_saudi_reply(text: str) -> str:
     raw = (text or "").strip()
     if not raw:
         return ""
 
-    # إذا بدأ النص مباشرة بمقدمة تفكير بالإنجليزي، نحاول استخراج أي فقرة عربية حقيقية بعده
     lines = raw.splitlines()
-    clean_lines: list[str] = []
-    skip_until_arabic_reply = False
+    good_lines: list[str] = []
 
     for line in lines:
-        stripped = line.strip()
-        if not stripped:
-            if clean_lines and clean_lines[-1] != "":
-                clean_lines.append("")
+        cleaned_line = re.sub(r"^[\-\*•\d\.\)\s]+", "", line.strip()).strip()
+        if is_junk_line(cleaned_line):
             continue
+        # إزالة علامات التنصيص الزائدة حول الجمل القصيرة
+        cleaned_line = re.sub(r'^["“”]+|["“”]+$', "", cleaned_line).strip()
+        if cleaned_line and cleaned_line not in good_lines:
+            good_lines.append(cleaned_line)
 
-        if is_draft_or_thinking_line(stripped):
-            skip_until_arabic_reply = True
-            continue
-
-        # إذا كان هناك تفكير سابق، نتأكد أن السطر ليس شرحاً لتفكير أو قائمة إنجليزية
-        if skip_until_arabic_reply:
-            arabic_count = sum(1 for ch in stripped if "\u0600" <= ch <= "\u06FF")
-            if arabic_count < 3:
-                continue
-
-        clean_lines.append(stripped)
-
-    result = "\n".join(clean_lines).strip()
-    result = re.sub(r"\n{3,}", "\n\n", result).strip()
-
-    # إذا بقي فقط نص إنجليزي خام بدون عربي، نعتبره تسرب تفكير غير صالح للعرض
-    if result and not re.search(r"[\u0600-\u06FF]", result):
+    if not good_lines:
         return ""
 
-    return result
+    # نأخذ أفضل سطر أو سطرين فقط لتجنب الثرثرة أو التكرار
+    final_reply = " ".join(good_lines[:2]).strip()
+    final_reply = re.sub(r"\s{2,}", " ", final_reply).strip()
+    return final_reply
 
 
-def extract_text_from_openrouter_response(data: dict) -> str:
+def extract_content_only(data: dict) -> str:
     choices = data.get("choices") or []
     if not choices:
         return ""
     first = choices[0] or {}
     msg = first.get("message") or {}
 
+    # نقرأ content فقط ولا نلتفت لـ reasoning حتى لا تتسرب الأفكار
     content = msg.get("content")
     if isinstance(content, str) and content.strip():
-        cleaned = clean_thinking_leaks(content)
-        if cleaned:
-            return cleaned
-    elif isinstance(content, list):
+        return sanitize_saudi_reply(content)
+
+    if isinstance(content, list):
         parts = []
         for item in content:
             if isinstance(item, dict):
-                txt = item.get("text") or item.get("content") or ""
+                txt = item.get("text") or ""
                 if isinstance(txt, str) and txt.strip():
                     parts.append(txt.strip())
             elif isinstance(item, str) and item.strip():
                 parts.append(item.strip())
         if parts:
-            cleaned = clean_thinking_leaks("\n".join(parts))
-            if cleaned:
-                return cleaned
-
-    for fallback_key in ("reasoning", "reasoning_content", "text"):
-        val = msg.get(fallback_key) or first.get(fallback_key)
-        if isinstance(val, str) and val.strip():
-            cleaned = clean_thinking_leaks(val)
-            if cleaned:
-                return cleaned
+            return sanitize_saudi_reply("\n".join(parts))
 
     return ""
 
@@ -178,15 +168,15 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
     url = "https://openrouter.ai/api/v1/chat/completions"
     payload = {
         "model": model_name,
-        "temperature": 0.75,
-        "max_tokens": 1100,
+        "temperature": 0.7,
+        "max_tokens": 280,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": f"العضو ({author_name}) يقول: {user_prompt}"},
         ],
     }
 
-    last_empty_info = "رد فارغ"
+    last_info = "تعذر الحصول على رد عربي نظيف"
     for attempt in range(2):
         req = urllib.request.Request(
             url,
@@ -205,18 +195,18 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
             with urllib.request.urlopen(req, timeout=25) as resp:
                 raw_body = resp.read().decode("utf-8", errors="ignore")
                 data = json.loads(raw_body)
-            text = extract_text_from_openrouter_response(data)
-            if text:
-                return text, None
+            reply = extract_content_only(data)
+            if reply:
+                return reply, None
             err_obj = data.get("error")
             if isinstance(err_obj, dict) and err_obj.get("message"):
-                last_empty_info = f"رد فارغ - {err_obj.get('message')}"
+                last_info = str(err_obj.get("message"))
             else:
-                last_empty_info = "لم يرجع الموديل رداً عربياً واضحاً"
+                last_info = "رد فارغ أو مسودة غير مكتملة"
             if attempt == 0:
-                time.sleep(0.8)
+                time.sleep(0.6)
                 continue
-            return None, f"{model_name}: {last_empty_info}"
+            return None, f"{model_name}: {last_info}"
         except urllib.error.HTTPError as exc:
             body = ""
             try:
@@ -227,7 +217,7 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
         except Exception as exc:
             return None, f"{model_name}: {exc}"
 
-    return None, f"{model_name}: {last_empty_info}"
+    return None, f"{model_name}: {last_info}"
 
 
 def generate_ai_reply_sync(user_prompt: str, author_name: str) -> tuple[str | None, str | None]:
@@ -660,7 +650,7 @@ async def on_message(message: discord.Message):
         clean_prompt = clean_prompt.replace(f"<@{client.user.id}>", "").replace(f"<@!{client.user.id}>", "")
     for word in TRIGGER_WORDS:
         clean_prompt = clean_prompt.replace(word, "")
-    clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا سالفة أو نكتة حلوة على الطاير."
+    clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا نكتة أو سالفة حلوة على الطاير."
 
     async with message.channel.typing():
         reply, error = await asyncio.to_thread(
