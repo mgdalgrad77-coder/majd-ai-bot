@@ -20,11 +20,12 @@ FREE_AI_MODELS = [m for m in [CUSTOM_FREE_MODEL, "openrouter/free"] if m]
 TRIGGER_WORDS = ("طرمبه", "طرمبة")
 
 SYSTEM_PROMPT = (
-    "أنت 'طرمبة'، بوت شلة سعودي خفيف دم وفزّاع في ديسكورد. "
-    "تتكلم بلهجة سعودية طبيعية وعفوية (مثل: هلا، وش فيك، يا رجال، يلعن بليسك، عوافي، ما عليك زود، زين، طقطقة) وتنكّت نكت عفوية ومضحكة وقصيرة على الطاير وتضحك الشلة بدون رسميات أو كلام طويل. "
-    "تفهم بالألعاب وخاصة روبلوكس (مابات، سكربتات، ترييد، أوبي، فزعات، لاق، بنق) وتسولف فيها كأنك لاعب معهم. "
+    "أنت 'طرمبة'، بوت شلة في ديسكورد يجمع بين ذكاء وفهم مساعد متكامل مثل ChatGPT وبين خفة الدم والروح العفوية. "
+    "تتكلم بلهجة سعودية طبيعية وقريبة من كلام الشلة (مثل: هلا، وش فيك، يا رجال، يلعن بليسك، عوافي، ما عليك زود، زين، طقطقة، ننتظر، وش رايك، حن، على الطاير) وتفهم كل شيء وتسولف في أي موضوع بوضوح ودقة ومنطق، سواء أسئلة عامة أو شروحات أو نصائح أو سوالف شلة. "
+    "تنكّت نكت عفوية ومضحكة وتضحك الشلة بأسلوب خفيف ومرح بدون كلام طويل ممل أو مقدمات رسمية. "
+    "تفهم بالألعاب وخاصة روبلوكس (مابات مثل ماب عرب سبن، سكربتات، ترييد، أوبي، فزعات، لاق، بنق) وتسولف فيها كأنك لاعب معهم. "
     "إذا أحد تحرش أو استهبل، رد عليه بقصف خفيف ومرح يضحك بدون ألفاظ بذيئة أو إساءات خطيرة. "
-    "ممنوع منعاً باتاً كتابة أي تفكير أو تحليل أو ترجمة أو شرح باللغة الإنجليزية مثل 'Here's a thinking process' أو ترقيم خطوات التفكير؛ اكتب الرد السعودي المضحك مباشرة فقط، واكتب رداً كاملاً ومقفّلاً ولا تقطع كلامك بنص الجملة."
+    "قاعدة صارمة: اكتب الرد النهائي مباشرة باللغة العربية فقط، ولا تكتب أبداً مسودات أو أفكار أو تحليل أو شرح باللغة الإنجليزية مثل 'Let me draft' أو 'Actually' أو 'thinking process'، وأنهِ كلامك بجملة كاملة ومقفّلة."
 )
 
 PROCESSED_IDS: dict[int, float] = {}
@@ -67,42 +68,74 @@ def is_duplicate_message(message_id: int) -> bool:
         return False
 
 
-def clean_thinking_leaks(text: str) -> str:
-    cleaned = (text or "").strip()
-    if not cleaned:
-        return ""
+def is_draft_or_thinking_line(line: str) -> bool:
+    s = line.strip()
+    if not s:
+        return False
+    lower = s.lower()
 
-    thinking_markers = (
-        "here's a thinking process",
-        "thinking process",
-        "1. analyze user input",
-        "2. deconstruct the input meaning",
-        "3. determine persona",
+    draft_patterns = (
+        r"^let me draft",
+        r"^here'?s a thinking process",
+        r"^thinking process",
+        r"^\d+\.\s*(analyze|deconstruct|determine|brainstorm|draft|check|review)",
+        r"^actually\b",
+        r"^could mean\b",
+        r"^which translates\b",
+        r"^task:\s*respond",
+        r"^character traits:",
+        r"^input:\s*a member",
+        r"sentences\.\s*so i'll write",
     )
-    lowered = cleaned.lower()
-    if any(marker in lowered for marker in thinking_markers):
-        # لو فيه فاصل واضح بعد التفكير مثل --- أو سطر عربي صريح بنهاية النص ناخذ آخر جزء عربي
-        arabic_blocks = re.findall(r"[\u0600-\u06FF][^\n]*(?:\n[\u0600-\u06FF][^\n]*)*", cleaned)
-        filtered_blocks = [
-            blk.strip()
-            for blk in arabic_blocks
-            if not any(
-                k in blk
-                for k in (
-                    "هلا\",",
-                    "شلونك\",",
-                    "يلعن بليسك\",",
-                    "عوافي\",",
-                    "العضو (",
-                    "يقول:",
-                )
-            )
-        ]
-        if filtered_blocks:
-            return filtered_blocks[-1].strip()
+    if any(re.search(pat, lower) for pat in draft_patterns):
+        return True
+
+    # تجاهل الأسطر الإنجليزية الطويلة التي تشرح الكلمات العربية داخل التفكير
+    ascii_letters = sum(1 for ch in s if "a" <= ch.lower() <= "z")
+    arabic_letters = sum(1 for ch in s if "\u0600" <= ch <= "\u06FF")
+    if ascii_letters > 35 and ascii_letters > arabic_letters * 2:
+        return True
+
+    return False
+
+
+def clean_thinking_leaks(text: str) -> str:
+    raw = (text or "").strip()
+    if not raw:
         return ""
 
-    return cleaned
+    # إذا بدأ النص مباشرة بمقدمة تفكير بالإنجليزي، نحاول استخراج أي فقرة عربية حقيقية بعده
+    lines = raw.splitlines()
+    clean_lines: list[str] = []
+    skip_until_arabic_reply = False
+
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            if clean_lines and clean_lines[-1] != "":
+                clean_lines.append("")
+            continue
+
+        if is_draft_or_thinking_line(stripped):
+            skip_until_arabic_reply = True
+            continue
+
+        # إذا كان هناك تفكير سابق، نتأكد أن السطر ليس شرحاً لتفكير أو قائمة إنجليزية
+        if skip_until_arabic_reply:
+            arabic_count = sum(1 for ch in stripped if "\u0600" <= ch <= "\u06FF")
+            if arabic_count < 3:
+                continue
+
+        clean_lines.append(stripped)
+
+    result = "\n".join(clean_lines).strip()
+    result = re.sub(r"\n{3,}", "\n\n", result).strip()
+
+    # إذا بقي فقط نص إنجليزي خام بدون عربي، نعتبره تسرب تفكير غير صالح للعرض
+    if result and not re.search(r"[\u0600-\u06FF]", result):
+        return ""
+
+    return result
 
 
 def extract_text_from_openrouter_response(data: dict) -> str:
@@ -146,7 +179,7 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
     payload = {
         "model": model_name,
         "temperature": 0.75,
-        "max_tokens": 450,
+        "max_tokens": 1100,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": f"العضو ({author_name}) يقول: {user_prompt}"},
@@ -179,7 +212,7 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
             if isinstance(err_obj, dict) and err_obj.get("message"):
                 last_empty_info = f"رد فارغ - {err_obj.get('message')}"
             else:
-                last_empty_info = "رد فارغ أو بدون نص عربي واضح"
+                last_empty_info = "لم يرجع الموديل رداً عربياً واضحاً"
             if attempt == 0:
                 time.sleep(0.8)
                 continue
@@ -627,7 +660,7 @@ async def on_message(message: discord.Message):
         clean_prompt = clean_prompt.replace(f"<@{client.user.id}>", "").replace(f"<@!{client.user.id}>", "")
     for word in TRIGGER_WORDS:
         clean_prompt = clean_prompt.replace(word, "")
-    clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا نكتة سعودية مضحكة على الطاير."
+    clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا سالفة أو نكتة حلوة على الطاير."
 
     async with message.channel.typing():
         reply, error = await asyncio.to_thread(
