@@ -342,3 +342,305 @@ async def setup_guild_environment(
                     reason="إعداد السيرفر بواسطة طرمبة",
                 )
                 if ch_name in CHANNEL_WELCOME_MESSAGES:
+                    msg = await ch.send(CHANNEL_WELCOME_MESSAGES[ch_name])
+                    try:
+                        await msg.pin()
+                    except Exception:
+                        pass
+            elif overwrites is not None:
+                try:
+                    await ch.edit(overwrites=overwrites, reason="تحديث صلاحيات الروم المغلق بواسطة طرمبة")
+                except discord.Forbidden:
+                    pass
+
+        for vc_name in section["voice_channels"]:
+            vc = discord.utils.get(category.voice_channels, name=vc_name)
+            if not vc:
+                await guild.create_voice_channel(
+                    name=vc_name,
+                    category=category,
+                    reason="إعداد السيرفر بواسطة طرمبة",
+                )
+
+    report_lines.append("✅ تم تجهيز الرومات وقفل 📢・أخبار و 🌙・قوانين-رمضان و 🕌・الأذان و 📿・أذكار للبوت ورتبة قائد السيرفر فقط!")
+    return "\n".join(report_lines)
+
+# ==========================================
+# 7. أحداث البوت (تشغيل + ردود الذكاء الاصطناعي)
+# ==========================================
+@bot.event
+async def on_ready():
+    await bot.change_presence(
+        activity=discord.Activity(type=discord.ActivityType.watching, name="ديوانية الشلة 👀")
+    )
+    print(f"🚀 طرمبة جاهز وشغال بحساب: {bot.user}")
+
+
+@bot.event
+async def on_message(message: discord.Message):
+    if message.author.bot:
+        return
+
+    is_mentioned = bot.user in message.mentions if bot.user else False
+    is_ai_channel = getattr(message.channel, "name", "") == "🤖・سولف-مع-طرمبة"
+    has_trigger_word = any(word in message.content for word in ["طرمبة", "طرمبه"])
+
+    if is_mentioned or is_ai_channel or has_trigger_word:
+        if not ai_client:
+            await message.reply("مفتاح الذكاء الاصطناعي (`GEMINI_API_KEY`) مو مضاف بالاستضافة يا زلمة!")
+            return
+
+        clean_prompt = message.content.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "").strip()
+        if not clean_prompt:
+            clean_prompt = "هلا طرمبة، عطنا تحية للشلة!"
+
+        async with message.channel.typing():
+            try:
+                system_instruction = (
+                    "أنت 'طرمبة'، بوت الذكاء الاصطناعي الخاص بسيرفر ديسكورد لشلة أصدقاء "
+                    "(قائد السيرفر، محمد، أحمد، عبد الرحمن، خالد، علي). "
+                    "تكلم بلهجة درعاوية عفوية وطبيعية جداً (لهجة حوران ودرعا: مثل 'شو بدك يا زلمة'، 'لك هدّي شوي'، 'هالوقت طرمبة فاضي إلك؟'، 'مزح بمزح يا غالي')، "
+                    "خلك مرح ومضحك وتميل للمزح والتنكيت، وعصبيتك خفيفة جداً وعلى ضحك واستعباط مو جد بدون أي تجريح أو قسوة. "
+                    "دايم جاوب أو عطهم فكرة مفيدة وممتعة في النهاية، وخل ردودك قصيرة، خفيفة، وتضحك."
+                )
+                response = await asyncio.to_thread(
+                    ai_client.models.generate_content,
+                    model="gemini-2.5-flash",
+                    contents=f"{system_instruction}\n\nرسالة {message.author.display_name}: {clean_prompt}",
+                )
+                reply_text = response.text or "سمّ، شو بدك؟"
+                for i in range(0, len(reply_text), 1900):
+                    await message.reply(reply_text[i:i + 1900])
+            except Exception as e:
+                await message.reply("علّق السستم شوي يا شباب، جربوا كمان مرة! 😅")
+                print(f"AI Error: {e}")
+
+    await bot.process_commands(message)
+
+# ==========================================
+# 8. أوامر السلاش العربية (/إعداد، /مافيا، /كراسي)
+# ==========================================
+class ConfirmWipeView(discord.ui.View):
+    def __init__(self, guild: discord.Guild, author_id: int, leader_member: discord.Member | None):
+        super().__init__(timeout=45)
+        self.guild = guild
+        self.author_id = author_id
+        self.leader_member = leader_member
+
+    @discord.ui.button(label="تأكيد مسح الرومات وإعادة البناء", style=discord.ButtonStyle.danger)
+    async def confirm_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message("❌ هذا الزر لصاحب الأمر فقط!", ephemeral=True)
+            return
+
+        for child in self.children:
+            child.disabled = True
+        await interaction.response.edit_message(content="⏳ جاري مسح الرومات القديمة وبناء الهيكل الجديد...", view=self)
+
+        result = await setup_guild_environment(self.guild, wipe_existing=True, leader_member=self.leader_member)
+        await interaction.followup.send(f"🎉 **اكتمل إعداد السيرفر بعد التأكيد!**\n\n{result}", ephemeral=True)
+
+    @discord.ui.button(label="إلغاء", style=discord.ButtonStyle.secondary)
+    async def cancel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message("❌ هذا الزر لصاحب الأمر فقط!", ephemeral=True)
+            return
+
+        for child in self.children:
+            child.disabled = True
+        await interaction.response.edit_message(content="🛡️ تم الإلغاء، الرومات القديمة محفوظة ولم يُحذف شيء.", view=self)
+
+
+@bot.tree.command(name="إعداد", description="تجهيز رومات السيرفر ورتب الشلة (حصري للقائد)")
+@app_commands.describe(تنظيف_القديم="هل تريد مسح الرومات القديمة؟ سيطلب منك تأكيداً قبل الحذف")
+@app_commands.checks.has_permissions(administrator=True)
+async def setup_command(interaction: discord.Interaction, تنظيف_القديم: bool = False):
+    member_invoker = interaction.user if isinstance(interaction.user, discord.Member) else None
+    if not interaction.guild or not member_invoker or not member_invoker.guild_permissions.administrator:
+        await interaction.response.send_message("❌ هذا الأمر مخصص لـ **قائد السيرفر** فقط، مو للشلة!", ephemeral=True)
+        return
+
+    if تنظيف_القديم:
+        view = ConfirmWipeView(guild=interaction.guild, author_id=interaction.user.id, leader_member=member_invoker)
+        await interaction.response.send_message(
+            "⚠️ **تنبيه:** أنت على وشك مسح جميع الرومات القديمة وإعادة بنائها من الصفر.\nهل أنت متأكد وتقبل الحذف؟",
+            view=view,
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.defer(ephemeral=True)
+    result = await setup_guild_environment(interaction.guild, wipe_existing=False, leader_member=member_invoker)
+    await interaction.followup.send(f"🎉 **اكتمل إعداد السيرفر (بدون حذف الرومات القديمة)!**\n\n{result}", ephemeral=True)
+
+
+@setup_command.error
+async def setup_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    if isinstance(error, app_commands.MissingPermissions):
+        await interaction.response.send_message("❌ هذا الأمر مخصص لـ **قائد السيرفر** فقط!", ephemeral=True)
+
+
+MAFIA_OPENERS = [
+    (
+        "🕶️ **THE NIGHT FALLS OVER THE CITY...**\n"
+        "*\"The family gathers in the shadows. Trust nobody, watch your back, and let the game begin.\"*\n"
+        "*(الليل يخيّم على المدينة... العائلة تجتمع في الظل. لا تثق بأحد، احمِ ظهرك، ولتبدأ اللعبة!)*"
+    ),
+    (
+        "💼 **DON TURMBA'S BRIEFING:**\n"
+        "*\"A mole is inside the crew. Tonight, someone makes a move—and tomorrow, everyone points fingers.\"*\n"
+        "*(في خائن وسط الشلة. الليلة أحدهم يتحرك—وبكرة الكل يبدأ يتهم الثاني!)*"
+    ),
+]
+
+MAFIA_ROLES_POOL = [
+    ("🕶️ زعيم المافيا", "تحرك بحذر ولا تنكشف، واختر هدفك في الليل."),
+    ("💉 الطبيب", "احمِ شخصاً واحداً كل ليلة من غدر المافيا."),
+    ("🕵️ المحقق", "فتّش عن هوية لاعب واحد كل ليلة لتكشف حقيقته."),
+    ("🤝 فرد من العائلة", "راقب تصرفات الكل وشارك في كشف المافيا وقت النقاش."),
+]
+
+
+@bot.tree.command(name="مافيا", description="يبدأ لعبة مافيا للشلة ويرسل الأدوار سراً في الخاص")
+async def mafia_command(interaction: discord.Interaction):
+    if not interaction.guild:
+        await interaction.response.send_message("❌ هذا الأمر يشتغل جوا السيرفر بس يا زلمة!", ephemeral=True)
+        return
+
+    human_members = [m for m in interaction.guild.members if not m.bot]
+    random.shuffle(human_members)
+
+    if len(human_members) < 3:
+        await interaction.response.send_message(
+            "🎭 نحتاج على الأقل **3 لاعبين** بالسيرفر عشان تبدأ لعبة مافيا مضبوطة!",
+            ephemeral=True,
+        )
+        return
+
+    opener = random.choice(MAFIA_OPENERS)
+    selected_players = human_members[: min(len(human_members), 6)]
+
+    assigned_roles = [("🕶️ زعيم المافيا", "تحرك بحذر ولا تنكشف، واختر هدفك في الليل.")]
+    other_roles = [r for r in MAFIA_ROLES_POOL if "مافيا" not in r[0]]
+    for idx in range(1, len(selected_players)):
+        role_title, role_desc = other_roles[(idx - 1) % len(other_roles)]
+        assigned_roles.append((role_title, role_desc))
+
+    random.shuffle(assigned_roles)
+
+    dm_sent = 0
+    blocked_players = []
+    for member, (r_title, r_desc) in zip(selected_players, assigned_roles):
+        try:
+            await member.send(
+                f"🎭 **دورك السري في لعبة المافيا ({interaction.guild.name}):**\n"
+                f"**{r_title}**\n{r_desc}\n*(خلي دورك مستور ولا تفضح حالك!)*"
+            )
+            dm_sent += 1
+        except discord.Forbidden:
+            blocked_players.append(member.mention)
+
+    players_mentions = " ، ".join(m.mention for m in selected_players)
+    status_lines = [f"📩 تم إرسال الأدوار السرية في الخاص لـ **{dm_sent}** من اللاعبين."]
+    if blocked_players:
+        status_lines.append(f"⚠️ الرسائل الخاصة مقفلة عند: {' ، '.join(blocked_players)} (افتحوا الخاص للجولة الجاية).")
+
+    await interaction.response.send_message(
+        f"{opener}\n\n"
+        f"🎲 **اللاعبون المشاركون ({len(selected_players)}):** {players_mentions}\n"
+        + "\n".join(status_lines)
+        + "\n🌙 **مرحلة الليل بدأت:** الكل يجهز خطته بهدوء قبل نقاش النهار!"
+    )
+
+
+@bot.tree.command(name="كراسي", description="يبدأ لعبة الكراسي الموسيقية بين أعضاء الشلة!")
+async def chairs_command(interaction: discord.Interaction):
+    if not interaction.guild:
+        await interaction.response.send_message("❌ هذا الأمر يشتغل جوا السيرفر بس يا زلمة!", ephemeral=True)
+        return
+
+    players = [m for m in interaction.guild.members if not m.bot]
+    random.shuffle(players)
+
+    if len(players) < 3:
+        await interaction.response.send_message(
+            "🪑 نحتاج على الأقل **3 لاعبين** بالسيرفر عشان نلعب كراسي ونضحك!",
+            ephemeral=True,
+        )
+        return
+
+    players = players[: min(len(players), 6)]
+    players_mentions = " ، ".join(p.mention for p in players)
+
+    await interaction.response.send_message(
+        f"🪑🎶 **بلشت لعبة الكراسي الموسيقية بإشراف طرمبة!**\n"
+        f"👥 **المشاركون ({len(players)}):** {players_mentions}\n"
+        f"🔊 *الموسيقى شغالة... الكل يلف حول الكراسي ولا حدا يقعد قبل الصفارة!*"
+    )
+
+    elim_jokes = [
+        "تأخر ثانية وحدة وانكسر الكرسي تحته 😂",
+        "كان يسولف ونسى يقعد، طلع برا! 💀",
+        "حاول يغش ويجلس عالطرف بس طرمبة كشفه 👀",
+        "انزلق وهو يركض عالكرسي الأخير 🏃‍♂️💨",
+    ]
+
+    round_num = 1
+    while len(players) > 1:
+        await asyncio.sleep(3)
+        chairs_count = len(players) - 1
+        eliminated = random.choice(players)
+        players.remove(eliminated)
+        joke = random.choice(elim_jokes)
+
+        if len(players) > 1:
+            remaining_str = " ، ".join(p.display_name for p in players)
+            await interaction.channel.send(
+                f"🛑 **الجولة {round_num} — وقفت الموسيقى! (عدد الكراسي: {chairs_count})**\n"
+                f"❌ طلع برا: {eliminated.mention} — *{joke}*\n"
+                f"🔥 **الباقون ({len(players)}):** {remaining_str}"
+            )
+            round_num += 1
+        else:
+            winner = players[0]
+            await interaction.channel.send(
+                f"🏆🎉 **النهائي — وقفت الموسيقى عالكرسي الأخير!**\n"
+                f"❌ طلع بالمركز الثاني: {eliminated.mention} — *{joke}*\n"
+                f"👑 **بطل الكراسي الموسيقية:** {winner.mention} — مبروك يا وحش، القهوة اليوم عليك! ☕🔥"
+            )
+
+# ==========================================
+# 9. تشغيل البوت (Keep-Alive + Discord)
+# ==========================================
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"OK")
+
+    def log_message(self, format, *args):
+        pass
+
+
+def start_keep_alive_server():
+    port = int(os.environ.get("PORT", 10000))
+    server = HTTPServer(("0.0.0.0", port), HealthHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+if __name__ == "__main__":
+    discord_token = os.environ.get("DISCORD_TOKEN") or globals().get("DISCORD_TOKEN")
+    gemini_api_key = os.environ.get("GEMINI_API_KEY") or globals().get("GEMINI_API_KEY")
+    leader_user_id = os.environ.get("LEADER_USER_ID") or globals().get("LEADER_USER_ID")
+
+    if not discord_token:
+        raise ValueError("❌ لم يتم العثور على DISCORD_TOKEN في متغيرات البيئة!")
+
+    if not gemini_api_key:
+        print("⚠️ تحذير: لم يتم العثور على GEMINI_API_KEY في متغيرات البيئة.")
+
+    if leader_user_id:
+        print("ℹ️ تم العثور على LEADER_USER_ID وسيتم اعتماده.")
+
+    start_keep_alive_server()
+    bot.run(discord_token)
