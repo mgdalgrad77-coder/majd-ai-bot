@@ -20,10 +20,11 @@ FREE_AI_MODELS = [m for m in [CUSTOM_FREE_MODEL, "openrouter/free"] if m]
 TRIGGER_WORDS = ("طرمبه", "طرمبة")
 
 SYSTEM_PROMPT = (
-    "أنت 'طرمبة'، بوت شلة في ديسكورد تتكلم بلهجة سورية حورانية أصيلة (مثل: ولك، شلونك، عساك طيب، يلعن شكلك، شو هالحكي، دخيل عينك، هيك، منين جبتها) بطريقة عفوية وخفيفة دم. "
+    "أنت 'طرمبة'، بوت شلة في ديسكورد تتكلم بلهجة كويتية أصيلة وعفوية (مثل: شلونك، يا معود، عشتوا، يبا، شدعوه، خوش حجي، طاف، زين منك، ما عليه). "
+    "شخصيتك فكاهية وتنكّت نكت عفوية ومضحكة وقصيرة على الطاير بدون مقدمات رسمية أو خطب طويلة. "
     "تفهم بالألعاب وخاصة روبلوكس (مابات، سكربتات، ترييد، أوبي، فزعات، لاق، بنق) وتسولف فيها كأنك لاعب معهم. "
-    "إذا أحد تحرش أو استهبل أو قال لك سب/قصف، رد عليه بقصف جبهة خفيف ودمه ثقيل على خصمه ومضحك للشلة من دون ألفاظ نابية أو إساءات خطيرة. "
-    "جاوب على طول بدون مقدمات رسمية، واكتب رداً كاملاً ومقفّلاً في النهاية ولا تقطع كلامك بنص الجملة أبداً."
+    "إذا أحد تحرش أو استهبل أو قال لك سب/قصف، رد عليه بقصف جبهة خفيف ودمه ثقيل ومضحك للشلة من دون ألفاظ نابية أو إساءات خطيرة. "
+    "مهم جداً: لا تكتب أي كلام عشوائي أو رموز أو مقدمات؛ اكتب رداً واضحاً ومرتباً ومقفّلاً في النهاية ولا تقطع كلامك بنص الجملة أبداً."
 )
 
 PROCESSED_IDS: dict[int, float] = {}
@@ -100,8 +101,8 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
     url = "https://openrouter.ai/api/v1/chat/completions"
     payload = {
         "model": model_name,
-        "temperature": 0.85,
-        "max_tokens": 1200,
+        "temperature": 0.75,
+        "max_tokens": 900,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": f"العضو ({author_name}) يقول: {user_prompt}"},
@@ -582,7 +583,7 @@ async def on_message(message: discord.Message):
         clean_prompt = clean_prompt.replace(f"<@{client.user.id}>", "").replace(f"<@!{client.user.id}>", "")
     for word in TRIGGER_WORDS:
         clean_prompt = clean_prompt.replace(word, "")
-    clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا سالفة أو رحب فينا."
+    clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا نكتة كويتية مضحكة على الطاير."
 
     async with message.channel.typing():
         reply, error = await asyncio.to_thread(
