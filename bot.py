@@ -34,6 +34,7 @@ PRIMARY_AI_MODELS = [
 
 _PROCESSED_MESSAGE_IDS: set[int] = set()
 _IN_FLIGHT_MESSAGE_IDS: set[int] = set()
+_RECENT_USER_PROMPTS: Dict[tuple[int, int, str], float] = {}
 _MESSAGE_GUARD_LOCK = asyncio.Lock()
 
 HAIL_TZ = ZoneInfo("Asia/Riyadh")
@@ -399,7 +400,7 @@ async def setup_guild_environment(
     return "\n".join(report_lines)
 
 # ==========================================
-# 7. دالة توليد رد الذكاء الاصطناعي وقفل التكرار
+# 7. دالة توليد رد الذكاء الاصطناعي وتشخيص الأخطاء
 # ==========================================
 def generate_ai_reply_sync(prompt_payload: str) -> tuple[str | None, str | None]:
     if not ai_client:
@@ -424,7 +425,7 @@ def generate_ai_reply_sync(prompt_payload: str) -> tuple[str | None, str | None]
             last_error = f"رد فارغ من {model_name}"
         except Exception as exc:
             last_error = f"{model_name}: {exc}"
-            print(f"AI Model Error ({model_name}): {exc}")
+            print(f"[AI_MODEL_ERROR_FULL] {last_error}", flush=True)
 
     return None, last_error
 
@@ -434,8 +435,12 @@ def format_friendly_ai_error(raw_error: str) -> str:
     if "غير مضاف" in raw_error or "api_key" in lowered or "401" in lowered or "invalid" in lowered or "expired" in lowered:
         return "⚠️ مشكلة في مفتاح **GEMINI_API_KEY** (تأكد أنه مضاف وصحيح وغير منتهي)."
     if "429" in lowered or "quota" in lowered or "resource_exhausted" in lowered:
-        return "⚠️ وصلنا للحد المسموح من طلبات Gemini حالياً (Quota/Rate Limit)، جرب بعد شوي."
-    return f"⚠️ تعذر الاتصال بالذكاء الاصطناعي حالياً: `{raw_error[:180]}`"
+        detail = raw_error.replace("\n", " ")[:220]
+        return (
+            "⚠️ وصلنا للحد المسموح من طلبات Gemini حالياً (`429 / Quota`).\n"
+            f"**السبب الدقيق:** `{detail}`"
+        )
+    return f"⚠️ تعذر الاتصال بالذكاء الاصطناعي حالياً: `{raw_error[:200]}`"
 
 
 def fit_single_discord_message(text: str, limit: int = 1950) -> str:
@@ -482,7 +487,7 @@ async def on_ready():
     await bot.change_presence(
         activity=discord.Activity(type=discord.ActivityType.watching, name="ديوانية الشلة 👀")
     )
-    print(f"🚀 طرمبة جاهز وشغال بحساب: {bot.user}")
+    print(f"🚀 طرمبة جاهز وشغال بحساب: {bot.user} (PID={os.getpid()})", flush=True)
 
 
 @bot.event
@@ -494,14 +499,32 @@ async def on_message(message: discord.Message):
     has_trigger_word = any(word in message.content for word in ["طرمبة", "طرمبه"])
 
     if is_mentioned or has_trigger_word:
+        now_ts = time.monotonic()
+        prompt_sig = (message.channel.id, message.author.id, message.content.strip().lower())
+
         async with _MESSAGE_GUARD_LOCK:
             if message.id in _PROCESSED_MESSAGE_IDS or message.id in _IN_FLIGHT_MESSAGE_IDS:
+                print(f"[DUPLICATE_BLOCKED] msg_id={message.id} pid={os.getpid()}", flush=True)
                 return
+
+            last_ts = _RECENT_USER_PROMPTS.get(prompt_sig)
+            if last_ts is not None and (now_ts - last_ts) < 10.0:
+                print(f"[DUPLICATE_BLOCKED_10S] msg_id={message.id} pid={os.getpid()}", flush=True)
+                return
+
             _IN_FLIGHT_MESSAGE_IDS.add(message.id)
+            _RECENT_USER_PROMPTS[prompt_sig] = now_ts
+
+            if len(_RECENT_USER_PROMPTS) > 500:
+                cutoff = now_ts - 30.0
+                expired = [k for k, v in _RECENT_USER_PROMPTS.items() if v < cutoff]
+                for k in expired:
+                    _RECENT_USER_PROMPTS.pop(k, None)
 
         try:
             os_claimed = await asyncio.to_thread(acquire_os_message_lock_sync, message.id)
             if not os_claimed:
+                print(f"[DUPLICATE_BLOCKED_OS] msg_id={message.id} pid={os.getpid()}", flush=True)
                 return
 
             clean_prompt = message.content
