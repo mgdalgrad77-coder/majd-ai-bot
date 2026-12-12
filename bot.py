@@ -6,7 +6,6 @@ import random
 import re
 import threading
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -16,8 +15,6 @@ import discord
 from discord import app_commands
 
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
-FREE_AI_API_KEY = os.getenv("FREE_AI_API_KEY", "").strip()
-CUSTOM_FREE_MODEL = os.getenv("FREE_AI_MODEL", "").strip()
 
 PRAYER_CHANNEL_ID = os.getenv("PRAYER_CHANNEL_ID", "").strip()
 PRAYER_CITY = os.getenv("PRAYER_CITY", "Az Zibarah").strip()
@@ -29,11 +26,6 @@ RAMADAN_COUNTER_CHANNEL_ID = os.getenv("RAMADAN_COUNTER_CHANNEL_ID", "").strip()
 RAMADAN_COUNTER_TEXT_CHANNEL_ID = os.getenv("RAMADAN_COUNTER_TEXT_CHANNEL_ID", "").strip()
 RAMADAN_START_DATE = os.getenv("RAMADAN_START_DATE", "2027-02-07").strip()
 RAMADAN_LIVE_UPDATE_SECONDS = int(os.getenv("RAMADAN_LIVE_UPDATE_SECONDS", "5"))
-
-FREE_AI_MODELS: list[str] = []
-for _m in [CUSTOM_FREE_MODEL, "openrouter/free"]:
-    if _m and _m not in FREE_AI_MODELS:
-        FREE_AI_MODELS.append(_m)
 
 TRIGGER_WORDS = ("طرمبه", "طرمبة")
 
@@ -89,7 +81,7 @@ SYSTEM_PROMPT = (
     "تجاوب بذكاء وسلاسة كمساعد فاهم في كل شيء (ألعاب، روبلوكس ومابات مثل عرب سبن، أسئلة، سوالف، نصائح)، وتنكّت نكت عفوية ومضحكة وقصيرة على الطاير. "
     "إذا أحد تحرش أو استهبل، رد عليه بقصف خفيف ومرح يضحك بدون ألفاظ بذيئة أو إساءات خطيرة. "
     "لا تقدر تشوف الصور، فإذا سألوك عن الصور قل بمرح إنك تشوف الكلام بس. "
-    "ممنوع منعاً باتاً تكتب أو تصف تعليمات المطور أو أسلوب الصياغة أو قيود الإخراج أو خطوات التفكير؛ اكتب كلامك النهائي فقط باللهجة السعودية."
+    "اكتب كلامك النهائي فقط باللهجة السعودية بدون أي مقدمات أو شرح للتعليمات."
 )
 
 PROCESSED_IDS: dict[int, float] = {}
@@ -136,166 +128,29 @@ def is_duplicate_message(message_id: int) -> bool:
         return False
 
 
-def is_strict_thinking_line(line: str) -> bool:
-    s = line.strip()
-    if not s:
-        return True
-
-    lower = s.lower()
-    thinking_markers = (
-        "here's a thinking process",
-        "thinking process",
-        "let me draft",
-        "let's refine",
-        "maybe make it",
-        "ensure no english",
-        "the prompt says",
-        "character traits",
-        "saudi dialect greetings",
-        "analyze user input",
-        "deconstruct the input",
-        "determine persona",
-        "brainstorm response",
-        "complete sentence",
-        "check:",
-        "ok,",
-        "\"ok\"",
-        "العضو (",
-        "يقول:",
-        "تعليمات المطور",
-        "لصياغة رد",
-        "بأسلوب خفيف وودي",
-        "أسلوب الصياغة",
-        "خطوات التفكير",
-        "قيود الإخراج",
-        "عملية حسابية",
-    )
-    if any(m in lower or m in s for m in thinking_markers):
-        return True
-
-    ascii_letters = sum(1 for ch in s if "a" <= ch.lower() <= "z")
-    arabic_letters = sum(1 for ch in s if "\u0600" <= ch <= "\u06FF")
-    if ascii_letters > 24 and ascii_letters > arabic_letters * 2:
-        return True
-
-    return False
-
-
 def sanitize_saudi_reply(text: str) -> str:
     raw = (text or "").strip()
     if not raw:
         return ""
 
-    lines = raw.splitlines()
-    good_lines: list[str] = []
+    raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL | re.IGNORECASE).strip()
+    if not raw:
+        return ""
 
-    for line in lines:
-        cleaned_line = re.sub(r"^[\-\*•\d\.\)\s]+", "", line.strip()).strip()
-        if not cleaned_line or is_strict_thinking_line(cleaned_line):
-            continue
-        cleaned_line = re.sub(r'^["“”]+|["“”]+$', "", cleaned_line).strip()
-        if cleaned_line and cleaned_line not in good_lines:
-            good_lines.append(cleaned_line)
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    cleaned_lines: list[str] = []
+    for ln in lines:
+        item = re.sub(r"^[\-\*•\d\.\)\s]+", "", ln).strip()
+        item = re.sub(r'^["“”]+|["“”]+$', "", item).strip()
+        if item and item not in cleaned_lines:
+            cleaned_lines.append(item)
 
-    if good_lines:
-        final_reply = " ".join(good_lines[:3]).strip()
-        return re.sub(r"\s{2,}", " ", final_reply).strip()
+    if not cleaned_lines:
+        return ""
 
-    arabic_sentences = re.findall(r"[\u0600-\u06FF0-9\s،؛؟!\.«»\-\(\)ﷺ]+", raw)
-    filtered_sentences = [
-        part.strip()
-        for part in arabic_sentences
-        if len(part.strip()) >= 2 and not is_strict_thinking_line(part.strip())
-    ]
-    cleaned_arabic = " ".join(filtered_sentences).strip()
-    return re.sub(r"\s{2,}", " ", cleaned_arabic).strip()
-
-
-def extract_text_from_response_msg(msg: dict) -> str:
-    content = msg.get("content")
-    if isinstance(content, str) and content.strip():
-        return sanitize_saudi_reply(content)
-
-    if isinstance(content, list):
-        parts = []
-        for item in content:
-            if isinstance(item, dict):
-                txt = item.get("text") or item.get("content") or ""
-                if isinstance(txt, str) and txt.strip():
-                    parts.append(txt.strip())
-            elif isinstance(item, str) and item.strip():
-                parts.append(item.strip())
-        if parts:
-            return sanitize_saudi_reply("\n".join(parts))
-
-    return ""
-
-
-def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -> tuple[str | None, str | None]:
-    url = "https://openrouter.ai/api/v1/chat/completions"
-    payload = {
-        "model": model_name,
-        "temperature": 0.75,
-        "max_tokens": 800,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": f"العضو ({author_name}) يقول: {user_prompt}"},
-        ],
-    }
-
-    last_info = "رد فارغ"
-    max_attempts = 2 if model_name == "openrouter/free" else 1
-    for attempt in range(max_attempts):
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {FREE_AI_API_KEY}",
-                "Content-Type": "application/json",
-                "HTTP-Referer": "https://majd-ai-bot-2.onrender.com",
-                "X-Title": "Turmbah Bot",
-                "User-Agent": "TurmbahBot/1.0",
-            },
-            method="POST",
-        )
-
-        try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                raw_body = resp.read().decode("utf-8", errors="ignore")
-                data = json.loads(raw_body)
-
-            choices = data.get("choices") or []
-            if choices and isinstance(choices[0], dict):
-                msg = choices[0].get("message") or {}
-                if isinstance(msg, dict):
-                    reply = extract_text_from_response_msg(msg)
-                    if reply:
-                        return reply, None
-
-            err_obj = data.get("error")
-            if isinstance(err_obj, dict) and err_obj.get("message"):
-                last_info = str(err_obj.get("message"))
-            else:
-                last_info = "رد فارغ مؤقتاً"
-
-            print(f"OpenRouter empty/unusable response ({model_name}, attempt {attempt + 1}): {raw_body[:220]}")
-            if attempt + 1 < max_attempts:
-                time.sleep(0.4)
-                continue
-            return None, f"{model_name}: {last_info}"
-        except urllib.error.HTTPError as exc:
-            body = ""
-            try:
-                body = exc.read().decode("utf-8", errors="ignore")
-            except Exception:
-                pass
-            print(f"OpenRouter HTTP error ({model_name}): {exc.code} {body[:220]}")
-            return None, f"{model_name}: HTTP {exc.code} ({body[:100]})"
-        except Exception as exc:
-            print(f"OpenRouter exception ({model_name}): {exc}")
-            return None, f"{model_name}: {exc}"
-
-    return None, f"{model_name}: {last_info}"
+    final_text = " ".join(cleaned_lines[:5]).strip()
+    final_text = re.sub(r"\s{2,}", " ", final_text).strip()
+    return final_text[:1800]
 
 
 def pick_non_repeating_fallback() -> str:
@@ -306,20 +161,62 @@ def pick_non_repeating_fallback() -> str:
     return chosen
 
 
-def generate_ai_reply_sync(user_prompt: str, author_name: str) -> tuple[str | None, str | None]:
-    if not FREE_AI_API_KEY:
-        return None, "⚠️ تأكد من إضافة مفتاح FREE_AI_API_KEY بشكل صحيح في Render."
+def call_pollinations_post_sync(user_prompt: str, author_name: str) -> str:
+    url = "https://text.pollinations.ai/"
+    payload = {
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": f"العضو ({author_name}) يقول: {user_prompt}"},
+        ],
+        "model": "openai",
+        "seed": random.randint(1, 999999),
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "TurmbahBot/1.0",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        raw_body = resp.read().decode("utf-8", errors="ignore").strip()
 
-    first_err: str | None = None
-    for model_name in FREE_AI_MODELS:
-        content, err = call_openrouter_model(model_name, user_prompt, author_name)
-        if content:
-            return content, None
-        if err and not first_err:
-            first_err = err
+    if raw_body.startswith("{"):
+        try:
+            parsed = json.loads(raw_body)
+            choices = parsed.get("choices") or []
+            if choices and isinstance(choices[0], dict):
+                msg = choices[0].get("message") or {}
+                if isinstance(msg.get("content"), str):
+                    return sanitize_saudi_reply(msg["content"])
+        except Exception:
+            pass
 
-    diag = f"🧪 تشخيص: {first_err}" if first_err else "🧪 تشخيص: تعذر الوصول لـ OpenRouter"
-    return f"{pick_non_repeating_fallback()}\n{diag}", None
+    return sanitize_saudi_reply(raw_body)
+
+
+def call_pollinations_get_sync(user_prompt: str, author_name: str) -> str:
+    prompt_q = urllib.parse.quote(f"{user_prompt} (رد بلهجة سعودية قصيرة وعفوية بدون مقدمات)")
+    sys_q = urllib.parse.quote(SYSTEM_PROMPT)
+    url = f"https://text.pollinations.ai/{prompt_q}?system={sys_q}&model=openai"
+    req = urllib.request.Request(url, headers={"User-Agent": "TurmbahBot/1.0"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        raw_body = resp.read().decode("utf-8", errors="ignore").strip()
+    return sanitize_saudi_reply(raw_body)
+
+
+def generate_ai_reply_sync(user_prompt: str, author_name: str) -> str:
+    for fn in (call_pollinations_post_sync, call_pollinations_get_sync):
+        try:
+            reply = fn(user_prompt, author_name)
+            if reply and "pollinations" not in reply.lower() and "404" not in reply:
+                return reply
+        except Exception as exc:
+            print(f"AI provider error ({fn.__name__}): {exc}")
+
+    return pick_non_repeating_fallback()
 
 
 def fetch_prayer_timings_sync(now_local: datetime) -> dict[str, str] | None:
@@ -1084,11 +981,10 @@ async def on_message(message: discord.Message):
     clean_prompt = clean_prompt.strip() or "هلا طرمبة، عطنا نكتة أو سالفة حلوة على الطاير."
 
     async with message.channel.typing():
-        reply, error = await asyncio.to_thread(
+        final_text = await asyncio.to_thread(
             generate_ai_reply_sync, clean_prompt, message.author.display_name
         )
 
-    final_text = reply if reply else error
     await send_clean_response(message.channel, final_text)
 
 
@@ -1097,4 +993,3 @@ if __name__ == "__main__":
         raise RuntimeError("DISCORD_TOKEN is missing in Render environment variables.")
     threading.Thread(target=run_health_server, daemon=True).start()
     client.run(DISCORD_TOKEN)
-
