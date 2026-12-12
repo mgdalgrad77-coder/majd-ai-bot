@@ -24,7 +24,7 @@ SYSTEM_PROMPT = (
     "تتكلم بلهجة سعودية طبيعية وعفوية (مثل: هلا، وش فيك، يا رجال، يلعن بليسك، عوافي، ما عليك زود، زين، طقطقة) وتنكّت نكت عفوية ومضحكة وقصيرة على الطاير وتضحك الشلة بدون رسميات أو كلام طويل. "
     "تفهم بالألعاب وخاصة روبلوكس (مابات، سكربتات، ترييد، أوبي، فزعات، لاق، بنق) وتسولف فيها كأنك لاعب معهم. "
     "إذا أحد تحرش أو استهبل، رد عليه بقصف خفيف ومرح يضحك بدون ألفاظ بذيئة أو إساءات خطيرة. "
-    "جاوب على طول بدون مقدمات، واكتب رداً واضحاً ومرتباً ومقفّلاً في النهاية ولا تقطع كلامك بنص الجملة أبداً."
+    "ممنوع منعاً باتاً كتابة أي تفكير أو تحليل أو ترجمة أو شرح باللغة الإنجليزية مثل 'Here's a thinking process' أو ترقيم خطوات التفكير؛ اكتب الرد السعودي المضحك مباشرة فقط، واكتب رداً كاملاً ومقفّلاً ولا تقطع كلامك بنص الجملة."
 )
 
 PROCESSED_IDS: dict[int, float] = {}
@@ -67,6 +67,44 @@ def is_duplicate_message(message_id: int) -> bool:
         return False
 
 
+def clean_thinking_leaks(text: str) -> str:
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return ""
+
+    thinking_markers = (
+        "here's a thinking process",
+        "thinking process",
+        "1. analyze user input",
+        "2. deconstruct the input meaning",
+        "3. determine persona",
+    )
+    lowered = cleaned.lower()
+    if any(marker in lowered for marker in thinking_markers):
+        # لو فيه فاصل واضح بعد التفكير مثل --- أو سطر عربي صريح بنهاية النص ناخذ آخر جزء عربي
+        arabic_blocks = re.findall(r"[\u0600-\u06FF][^\n]*(?:\n[\u0600-\u06FF][^\n]*)*", cleaned)
+        filtered_blocks = [
+            blk.strip()
+            for blk in arabic_blocks
+            if not any(
+                k in blk
+                for k in (
+                    "هلا\",",
+                    "شلونك\",",
+                    "يلعن بليسك\",",
+                    "عوافي\",",
+                    "العضو (",
+                    "يقول:",
+                )
+            )
+        ]
+        if filtered_blocks:
+            return filtered_blocks[-1].strip()
+        return ""
+
+    return cleaned
+
+
 def extract_text_from_openrouter_response(data: dict) -> str:
     choices = data.get("choices") or []
     if not choices:
@@ -76,8 +114,10 @@ def extract_text_from_openrouter_response(data: dict) -> str:
 
     content = msg.get("content")
     if isinstance(content, str) and content.strip():
-        return content.strip()
-    if isinstance(content, list):
+        cleaned = clean_thinking_leaks(content)
+        if cleaned:
+            return cleaned
+    elif isinstance(content, list):
         parts = []
         for item in content:
             if isinstance(item, dict):
@@ -87,12 +127,16 @@ def extract_text_from_openrouter_response(data: dict) -> str:
             elif isinstance(item, str) and item.strip():
                 parts.append(item.strip())
         if parts:
-            return "\n".join(parts).strip()
+            cleaned = clean_thinking_leaks("\n".join(parts))
+            if cleaned:
+                return cleaned
 
     for fallback_key in ("reasoning", "reasoning_content", "text"):
         val = msg.get(fallback_key) or first.get(fallback_key)
         if isinstance(val, str) and val.strip():
-            return val.strip()
+            cleaned = clean_thinking_leaks(val)
+            if cleaned:
+                return cleaned
 
     return ""
 
@@ -102,7 +146,7 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
     payload = {
         "model": model_name,
         "temperature": 0.75,
-        "max_tokens": 900,
+        "max_tokens": 450,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": f"العضو ({author_name}) يقول: {user_prompt}"},
@@ -135,7 +179,7 @@ def call_openrouter_model(model_name: str, user_prompt: str, author_name: str) -
             if isinstance(err_obj, dict) and err_obj.get("message"):
                 last_empty_info = f"رد فارغ - {err_obj.get('message')}"
             else:
-                last_empty_info = f"رد فارغ ({raw_body[:100]})"
+                last_empty_info = "رد فارغ أو بدون نص عربي واضح"
             if attempt == 0:
                 time.sleep(0.8)
                 continue
