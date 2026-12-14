@@ -22,6 +22,7 @@ MODEL_CANDIDATES = [
     "gemini-2.5-flash",
     "gemini-2.0-flash",
     "gemini-1.5-flash",
+    "gemini-1.5-pro",
 ]
 
 # ================= سيرفر الصحة لـ Render و UptimeRobot =================
@@ -142,10 +143,9 @@ async def generate_ai_reply(channel_id: int, user_name: str, user_message: str) 
                     history.append({"role": "model", "parts": [{"text": reply_text}]})
                     return reply_text
 
-            # إذا رجعت كلها 404 نطبع قائمة الموديلات المتاحة لهذا المفتاح في Logs
             async with session.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}") as lresp:
                 ltext = await lresp.text()
-                print(f"[GEMINI LIST MODELS] status={lresp.status} body={ltext[:500]}")
+                print(f"[GEMINI LIST MODELS] status={lresp.status} body={ltext[:600]}")
 
             return f"حصل ضغط بسيط أو المفتاح يحتاج مراجعة (كود {last_status or 404})، جرب بعد شوي."
     except asyncio.TimeoutError:
