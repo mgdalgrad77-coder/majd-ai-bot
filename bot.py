@@ -11,7 +11,7 @@ import aiohttp
 
 # ================= الإعدادات والمتغيرات =================
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 PRAYER_CHANNEL_ID = int(os.getenv("PRAYER_CHANNEL_ID", "0"))
 CITY = os.getenv("CITY", "Hail")
 COUNTRY = os.getenv("COUNTRY", "Saudi Arabia")
@@ -82,42 +82,41 @@ async def get_target_channel():
                 return channel
     return None
 
-# ================= دالة الذكاء الاصطناعي (OpenAI sk-) =================
+# ================= دالة الذكاء الاصطناعي (Gemini المجاني) =================
 async def generate_ai_reply(channel_id: int, user_name: str, user_message: str) -> str:
-    if not OPENAI_API_KEY:
-        return "هلا والله! مفتاح OPENAI_API_KEY غير مضبوط حالياً في إعدادات الاستضافة."
+    if not GEMINI_API_KEY:
+        return "هلا والله! مفتاح GEMINI_API_KEY غير مضبوط حالياً في إعدادات الاستضافة."
 
     history = channel_history.setdefault(channel_id, [])
-    history.append({"role": "user", "content": f"{user_name}: {user_message}"})
+    history.append({"role": "user", "parts": [{"text": f"{user_name}: {user_message}"}]})
     if len(history) > 6:
         history[:] = history[-6:]
 
-    url = "https://api.openai.com/v1/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {OPENAI_API_KEY}",
-        "Content-Type": "application/json",
-    }
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
     payload = {
-        "model": "gpt-4o-mini",
-        "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + history,
-        "temperature": 0.7,
-        "max_tokens": 700,
+        "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+        "contents": history,
+        "generationConfig": {
+            "temperature": 0.7,
+            "maxOutputTokens": 700,
+        },
     }
 
     try:
         timeout = aiohttp.ClientTimeout(total=15)
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(url, headers=headers, json=payload) as resp:
+            async with session.post(url, json=payload) as resp:
                 if resp.status != 200:
-                    return "حصل ضغط بسيط أو مشكلة في رصيد/صلاحية المفتاح، جرب بعد شوي."
+                    return "حصل ضغط بسيط أو المفتاح يحتاج مراجعة، جرب بعد شوي."
                 data = await resp.json()
-                choices = data.get("choices", [])
-                if not choices:
+                candidates = data.get("candidates", [])
+                if not candidates:
                     return "ما قدرت أستوعب الرسالة زين، وضحها لي أكثر."
-                reply_text = choices[0].get("message", {}).get("content", "").strip()
+                parts = candidates[0].get("content", {}).get("parts", [])
+                reply_text = "".join(p.get("text", "") for p in parts).strip()
                 if not reply_text:
                     return "سمّ، وش بغيت؟"
-                history.append({"role": "assistant", "content": reply_text})
+                history.append({"role": "model", "parts": [{"text": reply_text}]})
                 return reply_text
     except asyncio.TimeoutError:
         return "تأخر الاتصال شوي، أعد رسالتك وأبشر."
