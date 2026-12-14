@@ -115,7 +115,7 @@ async def generate_ai_reply(channel_id: int, user_name: str, user_message: str) 
                 raw_text = await resp.text()
                 if resp.status != 200:
                     print(f"[GEMINI ERROR] status={resp.status} body={raw_text[:400]}")
-                    return "حصل ضغط بسيط أو المفتاح يحتاج مراجعة، جرب بعد شوي."
+                    return f"حصل ضغط بسيط أو المفتاح يحتاج مراجعة (كود {resp.status})، جرب بعد شوي."
                 data = await resp.json()
                 candidates = data.get("candidates", [])
                 if not candidates:
@@ -131,7 +131,7 @@ async def generate_ai_reply(channel_id: int, user_name: str, user_message: str) 
         return "تأخر الاتصال شوي، أعد رسالتك وأبشر."
     except Exception as e:
         print(f"[GEMINI EXCEPTION] {e}")
-        return "صار خطأ بسيط بالاتصال، جرب مرة ثانية."
+        return f"صار خطأ بسيط بالاتصال (استثناء: {type(e).__name__})، جرب مرة ثانية."
 
 # ================= مواقيت الصلاة وعدّاد رمضان =================
 last_sent_prayer = ""
