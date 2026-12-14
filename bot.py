@@ -115,6 +115,7 @@ async def generate_ai_reply(channel_id: int, user_name: str, user_message: str) 
     }
 
     last_status = None
+    last_body = ""
     try:
         timeout = aiohttp.ClientTimeout(total=15)
         async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -123,6 +124,7 @@ async def generate_ai_reply(channel_id: int, user_name: str, user_message: str) 
                 async with session.post(url, json=payload) as resp:
                     raw_text = await resp.text()
                     last_status = resp.status
+                    last_body = raw_text
                     if resp.status == 404:
                         print(f"[GEMINI 404] model={model_name} body={raw_text[:250]}")
                         continue
@@ -147,7 +149,8 @@ async def generate_ai_reply(channel_id: int, user_name: str, user_message: str) 
                 ltext = await lresp.text()
                 print(f"[GEMINI LIST MODELS] status={lresp.status} body={ltext[:600]}")
 
-            return f"حصل ضغط بسيط أو المفتاح يحتاج مراجعة (كود {last_status or 404})، جرب بعد شوي."
+            short_err = last_body.replace("\n", " ")[:180]
+            return f"كود {last_status or 404} | {short_err}"
     except asyncio.TimeoutError:
         return "تأخر الاتصال شوي، أعد رسالتك وأبشر."
     except Exception as e:
