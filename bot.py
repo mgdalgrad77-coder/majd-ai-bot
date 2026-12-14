@@ -18,6 +18,12 @@ CITY = os.getenv("CITY", "Hail")
 COUNTRY = os.getenv("COUNTRY", "Saudi Arabia")
 PORT = int(os.getenv("PORT", "10000"))
 
+MODEL_CANDIDATES = [
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-1.5-flash",
+]
+
 # ================= سيرفر الصحة لـ Render و UptimeRobot =================
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -98,7 +104,6 @@ async def generate_ai_reply(channel_id: int, user_name: str, user_message: str) 
     if len(history) > 6:
         history[:] = history[-6:]
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
     payload = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": history,
@@ -108,25 +113,41 @@ async def generate_ai_reply(channel_id: int, user_name: str, user_message: str) 
         },
     }
 
+    last_status = None
     try:
         timeout = aiohttp.ClientTimeout(total=15)
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(url, json=payload) as resp:
-                raw_text = await resp.text()
-                if resp.status != 200:
-                    print(f"[GEMINI ERROR] status={resp.status} body={raw_text[:400]}")
-                    return f"حصل ضغط بسيط أو المفتاح يحتاج مراجعة (كود {resp.status})، جرب بعد شوي."
-                data = await resp.json()
-                candidates = data.get("candidates", [])
-                if not candidates:
-                    print(f"[GEMINI NO CANDIDATES] body={raw_text[:400]}")
-                    return "ما قدرت أستوعب الرسالة زين، وضحها لي أكثر."
-                parts = candidates[0].get("content", {}).get("parts", [])
-                reply_text = "".join(p.get("text", "") for p in parts).strip()
-                if not reply_text:
-                    return "سمّ، وش بغيت؟"
-                history.append({"role": "model", "parts": [{"text": reply_text}]})
-                return reply_text
+            for model_name in MODEL_CANDIDATES:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+                async with session.post(url, json=payload) as resp:
+                    raw_text = await resp.text()
+                    last_status = resp.status
+                    if resp.status == 404:
+                        print(f"[GEMINI 404] model={model_name} body={raw_text[:250]}")
+                        continue
+                    if resp.status != 200:
+                        print(f"[GEMINI ERROR] model={model_name} status={resp.status} body={raw_text[:350]}")
+                        return f"حصل ضغط بسيط أو المفتاح يحتاج مراجعة (كود {resp.status})، جرب بعد شوي."
+
+                    data = await resp.json()
+                    candidates = data.get("candidates", [])
+                    if not candidates:
+                        print(f"[GEMINI NO CANDIDATES] model={model_name} body={raw_text[:350]}")
+                        return "ما قدرت أستوعب الرسالة زين، وضحها لي أكثر."
+
+                    parts = candidates[0].get("content", {}).get("parts", [])
+                    reply_text = "".join(p.get("text", "") for p in parts).strip()
+                    if not reply_text:
+                        return "سمّ، وش بغيت؟"
+                    history.append({"role": "model", "parts": [{"text": reply_text}]})
+                    return reply_text
+
+            # إذا رجعت كلها 404 نطبع قائمة الموديلات المتاحة لهذا المفتاح في Logs
+            async with session.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}") as lresp:
+                ltext = await lresp.text()
+                print(f"[GEMINI LIST MODELS] status={lresp.status} body={ltext[:500]}")
+
+            return f"حصل ضغط بسيط أو المفتاح يحتاج مراجعة (كود {last_status or 404})، جرب بعد شوي."
     except asyncio.TimeoutError:
         return "تأخر الاتصال شوي، أعد رسالتك وأبشر."
     except Exception as e:
