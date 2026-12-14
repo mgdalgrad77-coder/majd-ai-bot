@@ -13,6 +13,7 @@ import aiohttp
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 PRAYER_CHANNEL_ID = int(os.getenv("PRAYER_CHANNEL_ID", "0"))
+AZKAR_CHANNEL_ID = int(os.getenv("AZKAR_CHANNEL_ID", "0"))
 CITY = os.getenv("CITY", "Hail")
 COUNTRY = os.getenv("COUNTRY", "Saudi Arabia")
 PORT = int(os.getenv("PORT", "10000"))
@@ -61,16 +62,20 @@ AZKAR_LIST = [
     "سبحان الله، والحمد لله، ولا إله إلا الله، والله أكبر.",
 ]
 
-# ================= دالة مساعدة لاختيار الروم المناسب =================
-async def get_target_channel():
-    if PRAYER_CHANNEL_ID:
-        ch = bot.get_channel(PRAYER_CHANNEL_ID)
+# ================= دالة مساعدة لجلب الروم حسب الـ ID =================
+async def resolve_channel(channel_id: int, fallback_to_any: bool = False):
+    if channel_id:
+        ch = bot.get_channel(channel_id)
         if ch:
             return ch
         try:
-            return await bot.fetch_channel(PRAYER_CHANNEL_ID)
-        except Exception:
-            pass
+            return await bot.fetch_channel(channel_id)
+        except Exception as e:
+            print(f"[CHANNEL FETCH ERROR] id={channel_id} err={e}")
+            return None
+
+    if not fallback_to_any:
+        return None
 
     for guild in bot.guilds:
         me = guild.me
@@ -82,17 +87,18 @@ async def get_target_channel():
                 return channel
     return None
 
-# ================= دالة الذكاء الاصطناعي (Gemini المجاني) =================
+# ================= دالة الذكاء الاصطناعي (Gemini) =================
 async def generate_ai_reply(channel_id: int, user_name: str, user_message: str) -> str:
     if not GEMINI_API_KEY:
         return "هلا والله! مفتاح GEMINI_API_KEY غير مضبوط حالياً في إعدادات الاستضافة."
 
+    api_key = GEMINI_API_KEY.strip()
     history = channel_history.setdefault(channel_id, [])
     history.append({"role": "user", "parts": [{"text": f"{user_name}: {user_message}"}]})
     if len(history) > 6:
         history[:] = history[-6:]
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
     payload = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": history,
@@ -106,11 +112,14 @@ async def generate_ai_reply(channel_id: int, user_name: str, user_message: str) 
         timeout = aiohttp.ClientTimeout(total=15)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.post(url, json=payload) as resp:
+                raw_text = await resp.text()
                 if resp.status != 200:
+                    print(f"[GEMINI ERROR] status={resp.status} body={raw_text[:400]}")
                     return "حصل ضغط بسيط أو المفتاح يحتاج مراجعة، جرب بعد شوي."
                 data = await resp.json()
                 candidates = data.get("candidates", [])
                 if not candidates:
+                    print(f"[GEMINI NO CANDIDATES] body={raw_text[:400]}")
                     return "ما قدرت أستوعب الرسالة زين، وضحها لي أكثر."
                 parts = candidates[0].get("content", {}).get("parts", [])
                 reply_text = "".join(p.get("text", "") for p in parts).strip()
@@ -120,7 +129,8 @@ async def generate_ai_reply(channel_id: int, user_name: str, user_message: str) 
                 return reply_text
     except asyncio.TimeoutError:
         return "تأخر الاتصال شوي، أعد رسالتك وأبشر."
-    except Exception:
+    except Exception as e:
+        print(f"[GEMINI EXCEPTION] {e}")
         return "صار خطأ بسيط بالاتصال، جرب مرة ثانية."
 
 # ================= مواقيت الصلاة وعدّاد رمضان =================
@@ -143,42 +153,45 @@ async def fetch_prayer_times():
 async def scheduled_tasks():
     global last_sent_prayer, last_sent_zekr
 
-    channel = await get_target_channel()
-    if not channel:
-        return
-
-    now_ksa = datetime.datetime.utcnow() + datetime.timedelta(hours=3)
+    now_ksa = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)
     current_hm = now_ksa.strftime("%H:%M")
     today_key = now_ksa.strftime("%Y-%m-%d")
 
-    timings, _ = await fetch_prayer_times()
-    if timings:
-        prayers = {
-            "Fajr": "الفجر",
-            "Dhuhr": "الظهر",
-            "Asr": "العصر",
-            "Maghrib": "المغرب",
-            "Isha": "العشاء",
-        }
-        for eng_name, ar_name in prayers.items():
-            prayer_time = timings.get(eng_name, "")[:5]
-            unique_id = f"{today_key}_{eng_name}"
-            if current_hm == prayer_time and last_sent_prayer != unique_id:
-                last_sent_prayer = unique_id
-                try:
-                    await channel.send(f"🕌 حان الآن موعد أذان **{ar_name}** حسب توقيت **حائل** ({prayer_time}).")
-                except Exception:
-                    pass
+    # إرسال تنبيه الصلاة في روم الأذان فقط
+    prayer_channel = await resolve_channel(PRAYER_CHANNEL_ID, fallback_to_any=False)
+    if prayer_channel:
+        timings, _ = await fetch_prayer_times()
+        if timings:
+            prayers = {
+                "Fajr": "الفجر",
+                "Dhuhr": "الظهر",
+                "Asr": "العصر",
+                "Maghrib": "المغرب",
+                "Isha": "العشاء",
+            }
+            for eng_name, ar_name in prayers.items():
+                prayer_time = timings.get(eng_name, "")[:5]
+                unique_id = f"{today_key}_{eng_name}"
+                if current_hm == prayer_time and last_sent_prayer != unique_id:
+                    last_sent_prayer = unique_id
+                    try:
+                        await prayer_channel.send(
+                            f"🕌 حان الآن موعد أذان **{ar_name}** حسب توقيت **حائل** ({prayer_time})."
+                        )
+                    except Exception as e:
+                        print(f"[PRAYER SEND ERROR] {e}")
 
-    if now_ksa.minute == 0 and now_ksa.hour % 2 == 0:
+    # إرسال الأذكار في روم الأذكار فقط
+    azkar_channel = await resolve_channel(AZKAR_CHANNEL_ID, fallback_to_any=False)
+    if azkar_channel and now_ksa.minute == 0 and now_ksa.hour % 2 == 0:
         zekr_key = f"{today_key}_{now_ksa.hour}"
         if last_sent_zekr != zekr_key:
             last_sent_zekr = zekr_key
             zekr = random.choice(AZKAR_LIST)
             try:
-                await channel.send(f"📿 **ذكر:** {zekr}")
-            except Exception:
-                pass
+                await azkar_channel.send(f"📿 **ذكر:** {zekr}")
+            except Exception as e:
+                print(f"[AZKAR SEND ERROR] {e}")
 
 # ================= أوامر البوت =================
 @bot.command(name="صلاة", aliases=["الصلاة", "اوقات_الصلاة", "حائل"])
@@ -210,7 +223,10 @@ async def ramadan_cmd(ctx):
     else:
         months_left = (9 - month_num) if month_num < 9 else (12 - month_num + 9)
         approx_days = max(1, (months_left * 30) - day_num)
-        await ctx.reply(f"🌙 باقي على شهر رمضان المبارك تقريباً **{approx_days} يوم** (التاريخ الهجري اليوم: {day_num} {hijri['month']['ar']}).")
+        await ctx.reply(
+            f"🌙 باقي على شهر رمضان المبارك تقريباً **{approx_days} يوم** "
+            f"(التاريخ الهجري اليوم: {day_num} {hijri['month']['ar']})."
+        )
 
 @bot.command(name="اذكار", aliases=["ذكر", "أذكار"])
 async def azkar_cmd(ctx):
