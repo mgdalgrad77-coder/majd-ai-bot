@@ -47,12 +47,10 @@ def clean_reply(raw: str) -> str:
     if not txt:
         return "سمّ، وش بغيت؟"
 
-    # إذا كان فيه Selected Output نأخذ ما بعدها
     m = re.search(r"Selected Output\s*:\s*(.+)", txt, flags=re.IGNORECASE | re.DOTALL)
     if m:
         txt = m.group(1).strip()
 
-    # إزالة الأسطر التي تبدو كمسودات أو تفكير إنجليزي
     kept_lines = []
     for line in txt.splitlines():
         s = line.strip()
@@ -65,16 +63,13 @@ def clean_reply(raw: str) -> str:
             "the user is just saying", "too boring", "too stiff"
         )):
             continue
-        # تجاهل السطر إذا كان إنجليزياً بالكامل ولا يحتوي حروفاً عربية
         if not re.search(r"[\u0600-\u06FF]", s) and re.search(r"[A-Za-z]{4,}", s):
             continue
-        # إزالة علامات التنصيص الزائدة حول الجملة
         s = re.sub(r'^["“”\'\s]+|["“”\'\s]+$', "", s).strip()
         if s:
             kept_lines.append(s)
 
     final_txt = "\n".join(kept_lines).strip() if kept_lines else txt.strip()
-    # لو بقيت جملة واحدة واضحة داخل علامات اقتباس في آخر النص
     quoted = re.findall(r'["“]([^"”\n]{3,200})["”]', final_txt)
     if quoted and len(final_txt) > 220:
         final_txt = quoted[-1].strip()
@@ -117,7 +112,6 @@ async def ask_gemini(prompt: str) -> str:
                         if "generateContent" in m.get("supportedGenerationMethods", [])
                         and is_text_model(m["name"])
                     ]
-                    # تفضيل موديلات فلاش المباشرة أولاً قبل نماذج gemma الثقيلة
                     for pref in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"):
                         for name in found:
                             if (name == pref or name.startswith(pref)) and (ver, name) not in candidates:
@@ -197,6 +191,18 @@ async def cmd_prayer(ctx):
         f"🕌 **مواقيت حائل ({hijri.get('date', '')} هـ):**\n"
         f"الفجر: `{timings['Fajr']}` | الظهر: `{timings['Dhuhr']}` | العصر: `{timings['Asr']}` | المغرب: `{timings['Maghrib']}` | العشاء: `{timings['Isha']}`"
     )
+
+@bot.command(name="رمضان")
+async def cmd_ramadan(ctx):
+    ramadan_start = datetime.date(2027, 2, 8)
+    today_ksa = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)).date()
+    days_left = (ramadan_start - today_ksa).days
+    if days_left > 0:
+        await ctx.reply(f"🌙 باقي على بداية رمضان 1448 هـ (المتوقعة 8 فبراير 2027) تقريباً **{days_left} يوم**.")
+    elif days_left == 0:
+        await ctx.reply("🌙 مبارك عليكم الشهر! اليوم أول أيام رمضان 1448 هـ.")
+    else:
+        await ctx.reply("🌙 رمضان 1448 هـ قد بدأ.")
 
 @bot.command(name="اذكار")
 async def cmd_azkar(ctx):
