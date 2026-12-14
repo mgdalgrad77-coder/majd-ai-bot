@@ -146,6 +146,23 @@ async def ask_gemini(prompt: str) -> str:
     except Exception:
         return "حصل ضغط بسيط حالياً، جرب بعد شوي."
 
+def build_ramadan_text(updated_note: bool = False) -> str:
+    now_ksa = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)
+    ramadan_start = datetime.datetime(2027, 2, 8, 0, 0, 0, tzinfo=now_ksa.tzinfo)
+    diff = ramadan_start - now_ksa
+
+    if diff.total_seconds() > 0:
+        total_seconds = int(diff.total_seconds())
+        days = total_seconds // 86400
+        hours = (total_seconds % 86400) // 3600
+        minutes = (total_seconds % 3600) // 60
+        suffix = "\n*(يتحدث تلقائياً كل ساعة)*" if updated_note else "\n*(سيتحدث تلقائياً كل ساعة لمدة 24 ساعة)*"
+        return (
+            f"🌙 **عدّاد رمضان الحي (1448 هـ - متوقع 8 فبراير 2027):**\n"
+            f"باقي **{days} يوم** و **{hours} ساعة** و **{minutes} دقيقة**.{suffix}"
+        )
+    return "🌙 مبارك عليكم الشهر! حلّ رمضان المبارك."
+
 async def get_times():
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
@@ -192,23 +209,18 @@ async def cmd_prayer(ctx):
         f"الفجر: `{timings['Fajr']}` | الظهر: `{timings['Dhuhr']}` | العصر: `{timings['Asr']}` | المغرب: `{timings['Maghrib']}` | العشاء: `{timings['Isha']}`"
     )
 
+async def live_ramadan_updater(msg: discord.Message):
+    for _ in range(24):
+        await asyncio.sleep(3600)
+        try:
+            await msg.edit(content=build_ramadan_text(updated_note=True))
+        except Exception:
+            break
+
 @bot.command(name="رمضان")
 async def cmd_ramadan(ctx):
-    now_ksa = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)
-    ramadan_start = datetime.datetime(2027, 2, 8, 0, 0, 0, tzinfo=now_ksa.tzinfo)
-    diff = ramadan_start - now_ksa
-
-    if diff.total_seconds() > 0:
-        total_seconds = int(diff.total_seconds())
-        days = total_seconds // 86400
-        hours = (total_seconds % 86400) // 3600
-        minutes = (total_seconds % 3600) // 60
-        await ctx.reply(
-            f"🌙 **عدّاد رمضان الحي (1448 هـ - متوقع 8 فبراير 2027):**\n"
-            f"باقي **{days} يوم** و **{hours} ساعة** و **{minutes} دقيقة**."
-        )
-    else:
-        await ctx.reply("🌙 مبارك عليكم الشهر! حلّ رمضان المبارك.")
+    msg = await ctx.reply(build_ramadan_text(updated_note=False))
+    asyncio.create_task(live_ramadan_updater(msg))
 
 @bot.command(name="اذكار")
 async def cmd_azkar(ctx):
