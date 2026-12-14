@@ -1,4 +1,4 @@
-import os, random, asyncio, datetime, threading
+import os, re, random, asyncio, datetime, threading
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import discord
 from discord.ext import commands, tasks
@@ -42,64 +42,115 @@ def is_text_model(name: str) -> bool:
     low = name.lower()
     return not any(bad in low for bad in EXCLUDED)
 
+def clean_reply(raw: str) -> str:
+    txt = (raw or "").strip()
+    if not txt:
+        return "سمّ، وش بغيت؟"
+
+    # إذا كان فيه Selected Output نأخذ ما بعدها
+    m = re.search(r"Selected Output\s*:\s*(.+)", txt, flags=re.IGNORECASE | re.DOTALL)
+    if m:
+        txt = m.group(1).strip()
+
+    # إزالة الأسطر التي تبدو كمسودات أو تفكير إنجليزي
+    kept_lines = []
+    for line in txt.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        low = s.lower()
+        if any(k in low for k in (
+            "option 1", "option 2", "option 3", "option 4", "option 5",
+            "self-correction", "selected output", "friendly, funny",
+            "the user is just saying", "too boring", "too stiff"
+        )):
+            continue
+        # تجاهل السطر إذا كان إنجليزياً بالكامل ولا يحتوي حروفاً عربية
+        if not re.search(r"[\u0600-\u06FF]", s) and re.search(r"[A-Za-z]{4,}", s):
+            continue
+        # إزالة علامات التنصيص الزائدة حول الجملة
+        s = re.sub(r'^["“”\'\s]+|["“”\'\s]+$', "", s).strip()
+        if s:
+            kept_lines.append(s)
+
+    final_txt = "\n".join(kept_lines).strip() if kept_lines else txt.strip()
+    # لو بقيت جملة واحدة واضحة داخل علامات اقتباس في آخر النص
+    quoted = re.findall(r'["“]([^"”\n]{3,200})["”]', final_txt)
+    if quoted and len(final_txt) > 220:
+        final_txt = quoted[-1].strip()
+
+    return final_txt or "سمّ، وش بغيت؟"
+
 async def ask_gemini(prompt: str) -> str:
     global cached_model
     if not GEMINI_API_KEY:
         return "مفتاح GEMINI_API_KEY غير مضبوط."
 
     payload = {
-        "systemInstruction": {"parts": [{"text": "أنت بوت ديسكورد عربي مرح وخفيف دم اسمك طرمبه. أجب باختصار ووضوح."}]},
+        "systemInstruction": {
+            "parts": [{
+                "text": (
+                    "أنت بوت ديسكورد عربي مرح وخفيف دم اسمك طرمبه. "
+                    "اكتب الرد النهائي العربي المباشر فقط في جملة إلى ثلاث جمل، "
+                    "ولا تكتب أي شرح أو خيارات أو تفكير أو نص إنجليزي."
+                )
+            }]
+        },
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.7, "maxOutputTokens": 600},
+        "generationConfig": {"temperature": 0.7, "maxOutputTokens": 400},
     }
 
-    last_err = "لا توجد موديلات متاحة"
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=22)) as session:
             candidates = []
             if cached_model:
                 candidates.append(cached_model)
 
             for ver in ("v1beta", "v1"):
-                r = await session.get(f"https://generativelanguage.googleapis.com/{ver}/models?key={GEMINI_API_KEY}")
-                if r.status != 200:
-                    last_err = f"ListModels {ver} ({r.status}): {(await r.text())[:120]}"
-                    continue
-                data = await r.json()
-                found = [
-                    m["name"].replace("models/", "")
-                    for m in data.get("models", [])
-                    if "generateContent" in m.get("supportedGenerationMethods", [])
-                    and is_text_model(m["name"])
-                ]
-                for pref in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"):
+                async with session.get(f"https://generativelanguage.googleapis.com/{ver}/models?key={GEMINI_API_KEY}") as r:
+                    if r.status != 200:
+                        continue
+                    data = await r.json()
+                    found = [
+                        m["name"].replace("models/", "")
+                        for m in data.get("models", [])
+                        if "generateContent" in m.get("supportedGenerationMethods", [])
+                        and is_text_model(m["name"])
+                    ]
+                    # تفضيل موديلات فلاش المباشرة أولاً قبل نماذج gemma الثقيلة
+                    for pref in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"):
+                        for name in found:
+                            if (name == pref or name.startswith(pref)) and (ver, name) not in candidates:
+                                candidates.append((ver, name))
                     for name in found:
-                        if (name == pref or name.startswith(pref)) and (ver, name) not in candidates:
+                        if not name.startswith("gemma") and (ver, name) not in candidates:
                             candidates.append((ver, name))
-                for name in found:
-                    if (ver, name) not in candidates:
-                        candidates.append((ver, name))
-                if candidates:
-                    break
+                    for name in found:
+                        if (ver, name) not in candidates:
+                            candidates.append((ver, name))
+                    if candidates:
+                        break
 
-            for ver, name in candidates[:5]:
+            for ver, name in candidates[:4]:
                 url = f"https://generativelanguage.googleapis.com/{ver}/models/{name}:generateContent?key={GEMINI_API_KEY}"
-                async with session.post(url, json=payload) as r:
-                    txt = await r.text()
-                    if r.status == 200:
-                        cached_model = (ver, name)
-                        data = await r.json()
-                        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-                        ans = "".join(p.get("text", "") for p in parts).strip()
-                        return ans or "سمّ، وش بغيت؟"
-                    else:
-                        last_err = f"{ver}/{name} ({r.status}): {txt.replace(chr(10), ' ')[:140]}"
+                try:
+                    async with session.post(url, json=payload) as r:
+                        if r.status == 200:
+                            cached_model = (ver, name)
+                            data = await r.json()
+                            parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                            ans = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+                            return clean_reply(ans)
                         if cached_model == (ver, name):
                             cached_model = None
+                except asyncio.TimeoutError:
+                    if cached_model == (ver, name):
+                        cached_model = None
+                    continue
 
-            return f"تعذر الرد: {last_err}"
-    except Exception as e:
-        return f"خطأ اتصال ({type(e).__name__}): {str(e)[:120]}"
+            return "حصل ضغط بسيط حالياً، جرب بعد شوي."
+    except Exception:
+        return "حصل ضغط بسيط حالياً، جرب بعد شوي."
 
 async def get_times():
     try:
