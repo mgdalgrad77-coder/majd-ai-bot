@@ -20,6 +20,17 @@ PORT = int(os.getenv("PORT", "10000"))
 
 preferred_endpoint = None  # ("v1beta", "model-name") أو ("v1", "model-name")
 
+EXCLUDED_MODEL_KEYWORDS = (
+    "tts",
+    "audio",
+    "image",
+    "imagen",
+    "veo",
+    "embedding",
+    "live",
+    "aqa",
+)
+
 # ================= سيرفر الصحة لـ Render و UptimeRobot =================
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -89,19 +100,22 @@ async def resolve_channel(channel_id: int, fallback_to_any: bool = False):
                 return channel
     return None
 
-# ================= اكتشاف نسخة الـ API والموديل المتاح تلقائياً =================
+def is_text_chat_model(name: str) -> bool:
+    low = name.lower()
+    return not any(bad in low for bad in EXCLUDED_MODEL_KEYWORDS)
+
+# ================= اكتشاف موديل نصي متاح تلقائياً =================
 async def discover_model(session: aiohttp.ClientSession, api_key: str):
     global preferred_endpoint
     if preferred_endpoint:
-        return preferred_endpoint, None
+        return preferred_endpoint
 
-    diagnostics = []
     for api_ver in ["v1beta", "v1"]:
         list_url = f"https://generativelanguage.googleapis.com/{api_ver}/models?key={api_key}"
         async with session.get(list_url) as resp:
-            raw = await resp.text()
             if resp.status != 200:
-                diagnostics.append(f"{api_ver}({resp.status}): {raw[:110].replace(chr(10), ' ')}")
+                body = await resp.text()
+                print(f"[GEMINI LIST MODELS ERROR] ver={api_ver} status={resp.status} body={body[:250]}")
                 continue
 
             data = await resp.json()
@@ -110,28 +124,38 @@ async def discover_model(session: aiohttp.ClientSession, api_key: str):
             for m in models:
                 methods = m.get("supportedGenerationMethods", [])
                 short_name = m.get("name", "").replace("models/", "")
-                if "generateContent" in methods and short_name:
+                if "generateContent" in methods and short_name and is_text_chat_model(short_name):
                     supported.append(short_name)
 
+            print(f"[GEMINI TEXT MODELS {api_ver}] {supported}")
             if not supported:
-                diagnostics.append(f"{api_ver}(200): no generateContent models in {len(models)} models")
                 continue
 
-            for prefix in ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"]:
-                for name in supported:
-                    if name == prefix or name.startswith(prefix):
-                        preferred_endpoint = (api_ver, name)
-                        return preferred_endpoint, None
+            exact_or_clean = [
+                "gemini-2.5-flash",
+                "gemini-2.0-flash",
+                "gemini-2.0-flash-lite",
+                "gemini-flash-latest",
+            ]
+            for target in exact_or_clean:
+                if target in supported:
+                    preferred_endpoint = (api_ver, target)
+                    return preferred_endpoint
+
+            for name in supported:
+                if "flash" in name and "preview" not in name:
+                    preferred_endpoint = (api_ver, name)
+                    return preferred_endpoint
 
             for name in supported:
                 if "flash" in name:
                     preferred_endpoint = (api_ver, name)
-                    return preferred_endpoint, None
+                    return preferred_endpoint
 
             preferred_endpoint = (api_ver, supported[0])
-            return preferred_endpoint, None
+            return preferred_endpoint
 
-    return None, " | ".join(diagnostics)[:180]
+    return None
 
 # ================= دالة الذكاء الاصطناعي (Gemini) =================
 async def generate_ai_reply(channel_id: int, user_name: str, user_message: str) -> str:
@@ -157,20 +181,35 @@ async def generate_ai_reply(channel_id: int, user_name: str, user_message: str) 
     try:
         timeout = aiohttp.ClientTimeout(total=15)
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            endpoint_info, diag = await discover_model(session, api_key)
+            endpoint_info = await discover_model(session, api_key)
             if not endpoint_info:
-                return f"تعذر إيجاد موديل للمفتاح: {diag or 'لا توجد تفاصيل'}"
+                return "حصل ضغط بسيط أو المفتاح يحتاج مراجعة، جرب بعد شوي."
 
             api_ver, model_name = endpoint_info
             url = f"https://generativelanguage.googleapis.com/{api_ver}/models/{model_name}:generateContent?key={api_key}"
             async with session.post(url, json=payload) as resp:
-                raw = await resp.text()
-                if resp.status != 200:
+                if resp.status in (400, 404):
+                    print(f"[GEMINI SWITCH MODEL] ver={api_ver} model={model_name} status={resp.status}")
                     preferred_endpoint = None
-                    short_err = raw.replace("\n", " ")[:160]
-                    return f"فشل التوليد ({api_ver}/{model_name} - كود {resp.status}): {short_err}"
+                    endpoint_info = await discover_model(session, api_key)
+                    if endpoint_info:
+                        api_ver, model_name = endpoint_info
+                        retry_url = f"https://generativelanguage.googleapis.com/{api_ver}/models/{model_name}:generateContent?key={api_key}"
+                        async with session.post(retry_url, json=payload) as retry_resp:
+                            if retry_resp.status != 200:
+                                body = await retry_resp.text()
+                                print(f"[GEMINI RETRY ERROR] status={retry_resp.status} body={body[:300]}")
+                                return "حصل ضغط بسيط أو المفتاح يحتاج مراجعة، جرب بعد شوي."
+                            data = await retry_resp.json()
+                    else:
+                        return "حصل ضغط بسيط أو المفتاح يحتاج مراجعة، جرب بعد شوي."
+                elif resp.status != 200:
+                    body = await resp.text()
+                    print(f"[GEMINI ERROR] model={model_name} status={resp.status} body={body[:300]}")
+                    return "حصل ضغط بسيط أو المفتاح يحتاج مراجعة، جرب بعد شوي."
+                else:
+                    data = await resp.json()
 
-                data = await resp.json()
                 candidates = data.get("candidates", [])
                 if not candidates:
                     return "ما قدرت أستوعب الرسالة زين، وضحها لي أكثر."
@@ -185,7 +224,7 @@ async def generate_ai_reply(channel_id: int, user_name: str, user_message: str) 
         return "تأخر الاتصال شوي، أعد رسالتك وأبشر."
     except Exception as e:
         print(f"[GEMINI EXCEPTION] {e}")
-        return f"صار خطأ بالاتصال ({type(e).__name__}): {str(e)[:120]}"
+        return "صار خطأ بسيط بالاتصال، جرب مرة ثانية."
 
 # ================= مواقيت الصلاة وعدّاد رمضان =================
 last_sent_prayer = ""
