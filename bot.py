@@ -194,15 +194,21 @@ async def cmd_prayer(ctx):
 
 @bot.command(name="رمضان")
 async def cmd_ramadan(ctx):
-    ramadan_start = datetime.date(2027, 2, 8)
-    today_ksa = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)).date()
-    days_left = (ramadan_start - today_ksa).days
-    if days_left > 0:
-        await ctx.reply(f"🌙 باقي على بداية رمضان 1448 هـ (المتوقعة 8 فبراير 2027) تقريباً **{days_left} يوم**.")
-    elif days_left == 0:
-        await ctx.reply("🌙 مبارك عليكم الشهر! اليوم أول أيام رمضان 1448 هـ.")
+    now_ksa = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)
+    ramadan_start = datetime.datetime(2027, 2, 8, 0, 0, 0, tzinfo=now_ksa.tzinfo)
+    diff = ramadan_start - now_ksa
+
+    if diff.total_seconds() > 0:
+        total_seconds = int(diff.total_seconds())
+        days = total_seconds // 86400
+        hours = (total_seconds % 86400) // 3600
+        minutes = (total_seconds % 3600) // 60
+        await ctx.reply(
+            f"🌙 **عدّاد رمضان الحي (1448 هـ - متوقع 8 فبراير 2027):**\n"
+            f"باقي **{days} يوم** و **{hours} ساعة** و **{minutes} دقيقة**."
+        )
     else:
-        await ctx.reply("🌙 رمضان 1448 هـ قد بدأ.")
+        await ctx.reply("🌙 مبارك عليكم الشهر! حلّ رمضان المبارك.")
 
 @bot.command(name="اذكار")
 async def cmd_azkar(ctx):
